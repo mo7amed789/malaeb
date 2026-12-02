@@ -165,7 +165,7 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
 def book_form(c, s, p, d, a, errs=(), name="", phone=""):
     e = "".join(alert(E(x), "bad") for x in errs)
     price_text = E(str(total_pounds(p, s, a)))
-    fee_note = ('<p class="muted small">شامل %d ج رسوم المنصة</p>' % fee_pounds(p, s)) if fee_pounds(p, s) else ""
+    fee_note = ('<p class="muted small">شامل %d ج رسوم خدمة</p>' % fee_pounds(p, s)) if fee_pounds(p, s) else ""
     return ('<div class="card book-card"><ol class="mini-steps"><li class="on">الموعد</li><li>التحويل</li><li>إرسال المرجع</li><li>التأكيد</li></ol>'
             '<div class="book-head"><span class="p-ic">%s</span><div class="p-meta"><h2>حجز %s</h2><span class="p-sub">%s</span></div></div>%s'
             '<dl class="kv"><dt>اليوم</dt><dd>%s</dd><dt>المواعيد</dt><dd>من %s إلى %s</dd></dl>'
@@ -184,7 +184,7 @@ def pay_page(c, s, b, err="", base=""):
     pn = E(b['pn'])
     brk = ""
     if b['amount'] and b['platform_cut'] and b['platform_cut'] > 0 and b['amount'] + b['platform_cut'] == b['paid_total']:
-        brk = '<dt>التفصيل</dt><dd class="small muted">سعر الملعب %s ج + رسوم المنصة %s ج</dd>' % (eg(b['amount']), eg(b['platform_cut']))
+        brk = '<dt>التفصيل</dt><dd class="small muted">سعر الملعب %s ج + رسوم خدمة %s ج</dd>' % (eg(b['amount']), eg(b['platform_cut']))
     head = '<dl class="kv"><dt>الملعب</dt><dd>%s</dd><dt>الموعد</dt><dd>%s</dd><dt>المبلغ</dt><dd>%s جنيه</dd>%s<dt>مرجع الحجز</dt><dd>%s</dd></dl>' % (pn, span_html(b['day'], b['start_min'], b['end_min']), eg(b['paid_total']), brk, ref(b['pay_ref']))
     if base:
         link = base + "/pay?t=" + b['token']
@@ -200,10 +200,14 @@ def pay_page(c, s, b, err="", base=""):
         msg = {'expired': 'انتهت مهلة الدفع والموعد رجع متاح.', 'rejected': 'لم يتم تأكيد استلام التحويل (السبب: %s). الموعد رجع متاح. لو دفعت فعلاً كلّم صاحب الخدمة.' % E(b['reject_reason'] or '-')}.get(st, 'الحجز غير فعّال.')
         return '<div class="card"><div class="card-h"><h2>لم يتم الحجز</h2><span class="badge b-bad">غير فعّال</span></div>%s%s<a class="btn" href="/?day=%s">احجز موعد تاني</a></div>' % (alert(msg, "bad"), head, b['day'])
     left = max(int((dt.datetime.fromisoformat(b['held_until']) - now()).total_seconds()), 0); h = s['instapay_handle']
-    hb = ('<div class="copy"><span class="muted">حوّل على InstaPay:</span><span class="big">%s</span><button type="button" class="btn btn-sm" data-copy="%s">نسخ</button></div>' % (E(h), E(h))) if h else alert("لم يتم إدخال عنوان InstaPay بعد. كلّم صاحب الخدمة.", "warn")
+    open_btn = '<div data-instapay-area><button type="button" class="btn btn-block" data-instapay-open>افتح إنستاباي</button></div>'
+    amt_txt = eg(b['paid_total'])
+    amt_row = '<div class="copy"><span class="muted">المبلغ المطلوب:</span><span class="big">%s ج</span><button type="button" class="btn btn-sm" data-copy="%s" data-copied-label="اتنسخ">نسخ</button></div>' % (amt_txt, amt_txt)
+    hb = ('<div class="copy"><span class="muted">حوّل على InstaPay:</span><span class="big">%s</span><button type="button" class="btn btn-sm" data-copy="%s" data-copied-label="اتنسخ">نسخ</button></div>' % (E(h), E(h))) if h else alert("لم يتم إدخال عنوان InstaPay بعد. كلّم صاحب الخدمة.", "warn")
+    guide = '<p class="muted small">الصق المبلغ والرقم في إنستاباي، وبعدين ارجع هنا واكتب مرجع التحويل تحت.</p>'
     note = ('<p class="muted">%s</p>' % E(s['instapay_note'])) if s['instapay_note'] else ""
-    return ('<div class="card"><ol class="mini-steps"><li class="done">الموعد</li><li class="on">التحويل</li><li>إرسال المرجع</li><li>التأكيد</li></ol><div class="card-h"><h2>الدفع بالتحويل عبر InstaPay</h2><span class="badge b-warn">قيد الدفع</span></div>%s%s%s%s<hr>%s<p class="muted small">الموعد محجوز لك %d دقيقة. لو المهلة خلصت قبل ما ترسل المرجع، الموعد بيرجع متاح.</p></div>') % (
-        head, hb, note, alert(E(err), "bad") if err else "",
+    return ('<div class="card"><ol class="mini-steps"><li class="done">الموعد</li><li class="on">التحويل</li><li>إرسال المرجع</li><li>التأكيد</li></ol><div class="card-h"><h2>الدفع بالتحويل عبر InstaPay</h2><span class="badge b-warn">قيد الدفع</span></div>%s%s%s%s%s%s%s<hr>%s<p class="muted small">الموعد محجوز لك %d دقيقة. لو المهلة خلصت قبل ما ترسل المرجع، الموعد بيرجع متاح.</p></div>') % (
+        head, open_btn, amt_row, hb, guide, note, alert(E(err), "bad") if err else "",
         form("/pay/submit", '<input type="hidden" name="t" value="%s">' % E(b['token']) + fld("رقم/مرجع عملية التحويل (إجباري)", '<input name="transfer_ref" maxlength="40" dir="ltr" required>', "هتلاقيه في إيصال InstaPay") + fld("ملاحظة (اختياري)", '<input name="note" maxlength="120">') + '<button class="btn btn-block">تم التحويل، أرسل المرجع</button>'), left // 60)
 
 

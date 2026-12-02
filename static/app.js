@@ -40,7 +40,7 @@
     var original = target.textContent;
     var finish = function () {
       copy.classList.add("is-copied");
-      target.textContent = "تم النسخ";
+      target.textContent = copy.getAttribute("data-copied-label") || "تم النسخ";
       setTimeout(function () {
         copy.classList.remove("is-copied");
         target.textContent = original;
@@ -63,6 +63,24 @@
       fallback();
     }
   });
+
+  var ipOpen = document.querySelector("[data-instapay-open]");
+  if (ipOpen) {
+    ipOpen.addEventListener("click", function () {
+      var start = Date.now();
+      window.open("instapay://", "_blank");
+      setTimeout(function () {
+        if (document.hidden || Date.now() - start > 3000) return;
+        var area = document.querySelector("[data-instapay-area]");
+        if (!area) return;
+        area.textContent = "";
+        var p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "التطبيق ما اتفتحش. حوّل من تطبيق البنك بتاعك على رقم إنستاباي اللي فوق.";
+        area.appendChild(p);
+      }, 1000);
+    });
+  }
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && body.classList.contains("nav-open")) setNav(false);
