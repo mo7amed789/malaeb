@@ -54,7 +54,8 @@ def pw_problem(p, username=""):
 
 # ---------------------------------------------------------------- database
 DEFAULTS = {"open_h": "8", "close_h": "26", "slot_min": "60", "hold_min": "30", "evening_from": "18", "platform_fee": "10",
-            "instapay_handle": "", "instapay_note": "", "confirm_by": "platform", "refund_hours": "3"}
+            "instapay_handle": "", "instapay_note": "", "confirm_by": "platform", "refund_hours": "3",
+            "idle_owner_min": "15", "idle_admin_min": "5"}
 TEXT_KEYS = ('instapay_handle', 'instapay_note', 'confirm_by')
 def db():
     c = sqlite3.connect(DB, timeout=10, isolation_level=None); c.row_factory = sqlite3.Row; return c
@@ -79,6 +80,7 @@ def init():
         create table if not exists users(id integer primary key,username text unique,role text,owner_id int,salt text,hash text,must_change int default 0,pw_ver int default 1,created text);
         create table if not exists customers(id integer primary key,phone text unique,name text,created text);
         create table if not exists audit(id integer primary key,ts text,ip text,event text,detail text,username text);
+        create table if not exists activity(sid text primary key,last int);
         create table if not exists refunds(id integer primary key,booking_id int,amount int,reason text,created text,status text default 'pending',done_at text);
         create table if not exists attempts(username text primary key,fails int default 0,locked_until text,last text);
         create table if not exists pitches(id integer primary key,owner_id int,name text,size text,price integer,evening_price integer default 0,active integer default 1,fee_override integer,open_h integer,close_h integer,slot_min integer);
@@ -111,6 +113,7 @@ def S(c):
     return {r['k']: (r['v'] if r['k'] in TEXT_KEYS else int(r['v'])) for r in c.execute("select * from settings")}
 def sweep(c):  # abandoned holds are released
     c.execute("update bookings set status='expired' where status='held' and held_until<?", (str(now()),))
+    c.execute("delete from activity where last<?", (int(time.time()) - SESSION_HOURS * 3600,))
 def audit(c, ip, event, detail="", user=""):
     try:
         detail = "".join(ch for ch in str(detail) if ch.isprintable())[:200]
@@ -358,6 +361,15 @@ def _nav(role, active, cnt):
 THEME_TOGGLE = ('<button type="button" class="icon-btn theme-toggle" data-theme-toggle aria-label="تبديل الوضع الليلي" title="الوضع الليلي / النهاري">'
                 '<span class="ti ti-sun">%s</span><span class="ti ti-moon">%s</span></button>') % (ic("sun"), ic("moon"))
 
+def logout_form():
+    """Sign-out form in the admin shell footer. data-idle-* feeds the client idle timer in app.js; the server enforces the same limit on requests."""
+    idle = int(getattr(_tl, 'idle_sec', 0) or 0)
+    f = form("/logout", '<button class="btn btn-quiet btn-sm" title="تسجيل الخروج" aria-label="تسجيل الخروج">%s<span>خروج</span></button>' % ic("logout"))
+    if idle:
+        warn = max(5, min(60, idle - 10))
+        f = f.replace('<form method="post" action="/logout"', '<form method="post" action="/logout" data-idle-limit="%d" data-idle-warn="%d"' % (idle, warn), 1)
+    return f
+
 def shell(title, body, active="", actions="", sub=""):
     who = getattr(_tl, 'who', ''); role = getattr(_tl, 'role', ''); cnt = getattr(_tl, 'counts', {})
     eyebrow = "لوحة المنصة" if role == 'platform' else "بوابة المالك"
@@ -365,7 +377,7 @@ def shell(title, body, active="", actions="", sub=""):
     foot = ('<a class="userchip" href="/account/password" title="الحساب وكلمة السر"><span class="avatar" aria-hidden="true">%s</span>'
             '<span class="t"><span class="uname">%s</span><span class="urole">%s</span></span></a>%s') % (
         E(who[:1]), E(who), rolelab,
-        form("/logout", '<button class="btn btn-quiet btn-sm" title="تسجيل الخروج" aria-label="تسجيل الخروج">%s<span>خروج</span></button>' % ic("logout")))
+        logout_form())
     page = HEAD % (E(title) + " · ملاعب")
     page += ('<body class="app"><a class="skip" href="#main">تخطّى إلى المحتوى</a>'
              '<div class="scrim" data-nav-close></div>'

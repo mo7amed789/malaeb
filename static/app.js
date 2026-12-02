@@ -152,3 +152,52 @@
   syncInert();
   body.classList.toggle("scrolled", window.scrollY > 8);
 })();
+
+  // ---- idle sign-out (admin shell only: the logout form carries the per-role limits; the server enforces them on requests too)
+  var logoutForm = document.querySelector("form[action='/logout'][data-idle-limit]");
+  if (logoutForm) {
+    var idleLimit = parseInt(logoutForm.getAttribute("data-idle-limit"), 10) || 0;
+    var idleWarn = parseInt(logoutForm.getAttribute("data-idle-warn"), 10) || 60;
+    var warnAt = Math.max(1, idleLimit - idleWarn) * 1000;
+    var warnT = null, outT = null, tickT = null, warnEl = null, remain = 0, lastReset = 0;
+
+    function hideWarn() {
+      if (warnEl) { warnEl.remove(); warnEl = null; }
+      if (tickT) { clearInterval(tickT); tickT = null; }
+    }
+    function showWarn() {
+      if (warnEl) return;
+      remain = Math.max(1, Math.round((idleLimit * 1000 - warnAt) / 1000));
+      warnEl = document.createElement("div");
+      warnEl.className = "idle-warn";
+      warnEl.setAttribute("role", "alert");
+      var msg = document.createElement("span");
+      msg.className = "idle-warn-t";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-sm";
+      btn.textContent = "أنا لسه موجود";
+      warnEl.appendChild(msg);
+      warnEl.appendChild(btn);
+      document.body.appendChild(warnEl);
+      function paint() { msg.textContent = "هيتم تسجيل خروجك خلال " + remain + " ثانية بسبب عدم النشاط."; }
+      paint();
+      tickT = setInterval(function () { if (remain > 0) { remain -= 1; paint(); } }, 1000);
+    }
+    function arm() {
+      if (warnT) clearTimeout(warnT);
+      if (outT) clearTimeout(outT);
+      hideWarn();
+      warnT = setTimeout(showWarn, warnAt);
+      outT = setTimeout(function () { logoutForm.submit(); }, idleLimit * 1000);
+    }
+    ["mousemove", "mousedown", "keydown", "scroll", "touchstart"].forEach(function (ev) {
+      window.addEventListener(ev, function () {
+        var t = Date.now();
+        if (t - lastReset < 1000) return;
+        lastReset = t;
+        arm();
+      }, { passive: true });
+    });
+    arm();
+  }

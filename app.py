@@ -18,7 +18,7 @@ def loopback_host(v):
 FIELDS = {"/login": {"username", "password"}, "/setup": {"username", "password", "confirm", "code"}, "/logout": set(),
           "/account/password": {"current", "new", "confirm"}, "/hold": {"pitch", "day", "start", "name", "phone"},
           "/pay/submit": {"t", "transfer_ref", "note"}, "/cancel/confirm": {"t"}, "/admin/confirm": {"id"}, "/admin/reject": {"id", "reason"},
-          "/admin/cancel": {"id", "day"}, "/admin/hours": {"open_h", "close_h", "slot_min", "evening_from", "hold_min", "platform_fee", "instapay_handle", "instapay_note", "refund_hours"},
+          "/admin/cancel": {"id", "day"}, "/admin/hours": {"open_h", "close_h", "slot_min", "evening_from", "hold_min", "platform_fee", "instapay_handle", "instapay_note", "refund_hours", "idle_owner_min", "idle_admin_min"},
           "/admin/pitch": {"id", "owner_id", "name", "size", "price", "evening_price", "fee_override", "active", "open_h", "close_h", "slot_min"},
           "/platform/owner": {"name", "username"}, "/platform/ownerlogin": {"owner_id", "username"}, "/platform/resetpw": {"owner_id"},
           "/platform/refund/done": {"id"}, "/platform/settle": {"owner_id", "day"}}
@@ -251,6 +251,15 @@ class H(BaseHTTPRequestHandler):
             uid, exp, sig = ck.get("s", "").split(".")
             u = c.execute("select * from users where id=?", (int(uid),)).fetchone()
             if u and int(exp) > time.time() and hmac.compare_digest(sig, sign(u['id'], int(exp), u['pw_ver'])):
+                # server-side idle limit: the session dies after N quiet minutes even if the browser stays open
+                lim = S(c)['idle_admin_min' if u['role'] == 'platform' else 'idle_owner_min'] * 60
+                now_ts = int(time.time()); sid = ck["s"]
+                row = c.execute("select last from activity where sid=?", (sid,)).fetchone()
+                if row and now_ts - int(row['last']) > lim:
+                    if rate_ok("aud:" + self.ip(), 30, 600): audit(c, self.ip(), "idle_timeout", "%d min limit" % (lim // 60), u['username'])
+                    return None
+                c.execute("insert or replace into activity(sid,last) values(?,?)", (sid, now_ts))
+                _tl.idle_sec = lim
                 self.user = u; _tl.who = u['username']; _tl.role = u['role']
                 return "platform" if u['role'] == 'platform' else u['owner_id']
         except Exception: pass
@@ -588,6 +597,8 @@ class H(BaseHTTPRequestHandler):
                 + fld("مهلة الدفع (دقيقة)", num("hold_min", 1, 240, s['hold_min']), "المدة اللي الموعد بيفضل محجوز فيها للعميل عشان يحوّل ويكتب المرجع. بعد إرسال المرجع الموعد بيفضل محجوز لحد ما يتأكد أو يترفض.")
                 + fld("مهلة الاسترداد (ساعات قبل الموعد)", num("refund_hours", 0, 72, s['refund_hours']), "لو العميل لغى قبل بداية الحجز بالمدة دي أو أكتر، بياخد فلوسه كاملة. بعدها الموعد بيرجع متاح من غير استرداد. لو المالك أو المنصة هي اللي لغت، الاسترداد دايماً كامل.")
                 + fld("عمولة المنصة لكل حجز (ج)", num("platform_fee", 0, 10000, s['platform_fee']), "مبلغ ثابت. ممكن تغيّره لملعب معيّن من جدول الملاعب تحت.")
+                + fld("خروج المالك التلقائي (دقيقة بدون نشاط)", num("idle_owner_min", 1, 240, s['idle_owner_min']), "لو جلسة المالك ساكتة بالمدة دي (مفيش أي طلب)، بتنتهي وبيتحوّل لصفحة الدخول. التحذير بيظهر قبلها بدقيقة.")
+                + fld("خروج أدمن المنصة التلقائي (دقيقة بدون نشاط)", num("idle_admin_min", 1, 120, s['idle_admin_min']), "نفس القاعدة لجلسة أدمن المنصة، وأقصر لأن صلاحياته أعلى.")
                 + fld("رقم أو عنوان InstaPay", '<input name="instapay_handle" value="%s" maxlength="40" dir="ltr">' % E(s['instapay_handle']), "اللي بيظهر للعملاء للتحويل.")
                 + fld("تعليمات الدفع (اختياري)", '<input name="instapay_note" value="%s" maxlength="200">' % E(s['instapay_note'])) + '</div><p class="muted small">تأكيد استلام التحويلات من المنصة فقط.</p><button class="btn">حفظ الإعدادات</button>') + '</div>'
         else:
@@ -855,7 +866,7 @@ class H(BaseHTTPRequestHandler):
 
     def p_hours(self, c, f, who):
         self.need_platform(who); v = {}
-        for k, lo, hi, nm in (("open_h", 0, 23, "ساعة الفتح"), ("close_h", 1, 27, "ساعة الإغلاق"), ("evening_from", 0, 24, "بداية السعر المسائي"), ("hold_min", 1, 240, "مهلة الدفع"), ("refund_hours", 0, 72, "مهلة الاسترداد"), ("platform_fee", 0, 10000, "عمولة المنصة")):
+        for k, lo, hi, nm in (("open_h", 0, 23, "ساعة الفتح"), ("close_h", 1, 27, "ساعة الإغلاق"), ("evening_from", 0, 24, "بداية السعر المسائي"), ("hold_min", 1, 240, "مهلة الدفع"), ("refund_hours", 0, 72, "مهلة الاسترداد"), ("platform_fee", 0, 10000, "عمولة المنصة"), ("idle_owner_min", 1, 240, "خروج المالك التلقائي"), ("idle_admin_min", 1, 120, "خروج أدمن المنصة")):
             if k in f: v[k] = str(to_int(f[k], lo, hi, nm))
         if "slot_min" in f:
             if f["slot_min"] not in ("30", "60", "90", "120"): raise Bad("مدة الحجز غير صحيحة.", 400, "invalid_input", "slot_min")
