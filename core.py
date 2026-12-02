@@ -39,12 +39,13 @@ def check_pw(user, pw):  # same amount of work when the user does not exist
     salt = bytes.fromhex(user['salt']) if user else DUMMY_SALT
     h = kdf(pw, salt); return bool(user) and hmac.compare_digest(h.hex(), user['hash'])
 def temp_pw(): return "".join(secrets.choice("abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
-def sign(uid, exp, ver): return hmac.new(secret(), ("s.%s.%s.%s" % (uid, exp, ver)).encode(), hashlib.sha256).hexdigest()
+def sign(uid, exp, nonce, ver): return hmac.new(secret(), ("s.%s.%s.%s.%s" % (uid, exp, nonce, ver)).encode(), hashlib.sha256).hexdigest()
 def csrf_for(mc): return hmac.new(secret(), ("csrf." + mc).encode(), hashlib.sha256).hexdigest()[:40]
 def cookie_attrs(): return "; Path=/; HttpOnly; SameSite=Strict" + ("; Secure" if HTTPS else "")
 def session_cookie(u):
-    exp = int(time.time()) + SESSION_HOURS * 3600
-    return "s=%s.%s.%s%s; Max-Age=%d" % (u['id'], exp, sign(u['id'], exp, u['pw_ver']), cookie_attrs(), SESSION_HOURS * 3600)
+    """A fresh session id on every sign-in: the random nonce makes each login its own session (rotated), and the idle table tracks that session alone."""
+    exp = int(time.time()) + SESSION_HOURS * 3600; nonce = secrets.token_hex(8)
+    return "s=%s.%s.%s.%s%s; Max-Age=%d" % (u['id'], exp, nonce, sign(u['id'], exp, nonce, u['pw_ver']), cookie_attrs(), SESSION_HOURS * 3600)
 def pw_problem(p, username=""):
     if len(p) < 8: return "كلمة السر لازم تكون 8 حروف على الأقل."
     if len(p) > 128: return "كلمة السر طويلة جداً."

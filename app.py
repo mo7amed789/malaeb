@@ -254,9 +254,9 @@ class H(BaseHTTPRequestHandler):
     def me(self, c, ck):
         self.user = None; _tl.who = ''; _tl.role = ''
         try:
-            uid, exp, sig = ck.get("s", "").split(".")
+            uid, exp, nonce, sig = ck.get("s", "").split(".")
             u = c.execute("select * from users where id=?", (int(uid),)).fetchone()
-            if u and int(exp) > time.time() and hmac.compare_digest(sig, sign(u['id'], int(exp), u['pw_ver'])):
+            if u and int(exp) > time.time() and hmac.compare_digest(sig, sign(u['id'], int(exp), nonce, u['pw_ver'])):
                 # server-side idle limit: the session dies after N quiet minutes even if the browser stays open
                 lim = S(c)['idle_admin_min' if u['role'] == 'platform' else 'idle_owner_min'] * 60
                 now_ts = int(time.time()); sid = ck["s"]
@@ -707,11 +707,14 @@ class H(BaseHTTPRequestHandler):
             c.execute("begin immediate")
             b = c.execute("select * from bookings where id=?", (bid,)).fetchone()
             if not b or b['status'] != 'awaiting': c.execute("rollback"); raise Bad("الحجز مش بانتظار التأكيد.", 409, "state_conflict", "%s booking %d" % (path, bid))
-            if path == "/admin/confirm": c.execute("update bookings set status='confirmed',confirmed_by='platform',confirmed_at=? where id=?", (str(now()), bid))
+            if path == "/admin/confirm":
+                c.execute("update bookings set status='confirmed',confirmed_by='platform',confirmed_at=? where id=?", (str(now()), bid))
+                audit(c, ip, "booking_confirmed", "booking %d · %s ج" % (bid, eg(b['paid_total'])), _tl.who)
             else:
                 r = safe_text(f.get("reason", ""), 100, 2)
                 if r is None: c.execute("rollback"); raise Bad("سبب الرفض مطلوب (2 إلى 100 حرف).", 400, "invalid_input", "reason")
                 c.execute("update bookings set status='rejected',reject_reason=? where id=?", (r, bid))
+                audit(c, ip, "booking_rejected", "booking %d" % bid, _tl.who)
             c.execute("commit"); return self.out(b"", 303, "/admin/queue")
         if path == "/admin/cancel":  # owner / platform cancels a confirmed booking: always a full refund
             bid = to_int(f.get("id"), 1, 10 ** 9, "الحجز"); day = str(to_day(f.get("day", "")))
@@ -722,6 +725,7 @@ class H(BaseHTTPRequestHandler):
             if b['status'] == 'confirmed':
                 c.execute("update bookings set status='cancelled',cancelled_by=?,cancelled_at=? where id=?", ("platform" if own is None else "owner:%d" % own, str(now()), bid))
                 c.execute("insert into refunds(booking_id,amount,reason,created) values(?,?,?,?)", (bid, b['paid_total'], "إلغاء من " + ("المنصة" if own is None else "المالك") + " (استرداد كامل)", str(now())))
+                audit(c, ip, "booking_cancelled_refund", "booking %d · %s ج" % (bid, eg(b['paid_total'])), _tl.who)
             c.execute("commit"); return self.out(b"", 303, "/admin/bookings?day=" + day)
         if path == "/admin/hours": return self.p_hours(c, f, who)
         if path == "/admin/pitch": return self.p_pitch(c, s, f, own)
@@ -739,7 +743,10 @@ class H(BaseHTTPRequestHandler):
             audit(c, ip, "owner_password_reset", u['username'], _tl.who)
             return self.out(b"", 303, "/platform/temppw?t=" + temp_put(u['username'], pw, "أدمن المنصة" if u['role'] == 'platform' else "مالك ملعب"))
         if path == "/platform/refund/done":
-            c.execute("update refunds set status='done',done_at=? where id=? and status='pending'", (str(now()), to_int(f.get("id"), 1, 10 ** 9, "الاسترداد"))); return self.out(b"", 303, "/platform/refunds")
+            rid = to_int(f.get("id"), 1, 10 ** 9, "الاسترداد")
+            cur = c.execute("update refunds set status='done',done_at=? where id=? and status='pending'", (str(now()), rid))
+            if cur.rowcount: audit(c, ip, "refund_paid", "refund %d" % rid, _tl.who)
+            return self.out(b"", 303, "/platform/refunds")
         if path == "/platform/settle": return self.p_settle(c, f)
         raise Bad("غير موجود.", 404)
 
@@ -834,6 +841,10 @@ class H(BaseHTTPRequestHandler):
         try:
             if c.execute("select count(*) from bookings where phone=? and status in('held','awaiting')", (phone,)).fetchone()[0] >= 3:
                 c.execute("rollback"); raise Bad("عندك حجوزات كتير لسه ماتأكدتش. كمّل الدفع أو استنى انتهاء المهلة.", 429, "phone_hold_limit")
+            same = c.execute("select * from bookings where pitch_id=? and day=? and start_min=? and phone=? and status in('held','awaiting') order by id desc limit 1",
+                             (p['id'], str(d), a, phone)).fetchone()
+            if same:  # a repeated submit (double click, refresh) is the same request, not a second booking
+                c.execute("commit"); return self.out(b"", 303, "/pay?t=" + same['token'])
             if busy(c, p['id'], str(d), a, a + pitch_slot(p, s)):
                 c.execute("rollback"); return self.out(public('<div class="card"><h2>الموعد اتحجز</h2><p>الموعد ده اتحجز أو قيد الدفع من شخص تاني.</p><a class="btn" href="/?day=%s">اختار موعد تاني</a></div>' % d, "حجز", "narrow"), 409)
             amt = int(price(p, s, a)) * 100; fee = fee_pounds(p, s) * 100
