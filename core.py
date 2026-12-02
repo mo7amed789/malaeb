@@ -392,16 +392,17 @@ def shell(title, body, active="", actions="", sub=""):
     return page.encode()
 
 def public(body, title="احجز ملعبك", width="", cls="", nav=""):
-    who = getattr(_tl, 'who', '')
-    link = '<a class="btn btn-ghost btn-sm" href="/admin">لوحة الإدارة</a>' if who else '<a class="btn btn-ghost btn-sm" href="/login">دخول الإدارة</a>'
+    # no admin door on the public chrome: the header carries no login link at all;
+    # owners use the discreet footer link (or the /login address they were given)
     page = HEAD % (E(title) + " · يلا حجز")
     page += ('<body class="pub%s"><a class="skip" href="#main">تخطّى إلى المحتوى</a><header class="pubbar"><div class="pub-in">'
              '<a class="brand" href="/">%s<span>يلا حجز<small>احجز .. العب .. استمتع</small></span></a>'
-             '<div class="pub-nav">%s%s%s</div></div></header>'
+             '<div class="pub-nav">%s%s</div></div></header>'
              '<main class="wrap %s" id="main">%s</main>'
              '<footer class="foot"><div class="foot-in"><span>يلا حجز · نظام حجز الملاعب</span>'
-             '<span class="dsep">الدفع عبر InstaPay</span><span class="ltr">%d</span></div></footer></body></html>') % (
-        (" " + cls) if cls else "", LOGO, nav, THEME_TOGGLE, link, width, body, dt.date.today().year)
+             '<span class="dsep">الدفع عبر InstaPay</span><a class="f-own" href="/login">دخول أصحاب الملاعب</a>'
+             '<span class="ltr">%d</span></div></footer></body></html>') % (
+        (" " + cls) if cls else "", LOGO, nav, THEME_TOGGLE, width, body, dt.date.today().year)
     return page.encode()
 
 DAYS_SHORT = ["اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت", "أحد"]
