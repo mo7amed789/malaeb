@@ -5,8 +5,9 @@ import core
 from core import *
 from core import _tl
 
-STATIC = {"app.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8", "theme.js": "application/javascript; charset=utf-8", "FONT-LICENSE.txt": "text/plain; charset=utf-8",
+STATIC = {"app.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8", "theme.js": "application/javascript; charset=utf-8", "logo.svg": "image/svg+xml", "FONT-LICENSE.txt": "text/plain; charset=utf-8",
           "NotoSansArabic-Regular.woff": "font/woff", "NotoSansArabic-SemiBold.woff": "font/woff", "NotoSansArabic-Bold.woff": "font/woff",
+          "NotoSansArabic-Medium.woff": "font/woff", "NotoSansArabic-ExtraBold.woff": "font/woff",
           "hero.jpg": "image/jpeg", "pitch-1.jpg": "image/jpeg", "pitch-2.jpg": "image/jpeg"}
 def loopback_host(v):
     """True لو الـHost أو الـnetloc ده loopback (127.0.0.1 / ::1 / localhost) — بيتجاهل البورت وطريقة الكتابة."""
@@ -85,7 +86,7 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
                            ("check", "تأكيد بعد التحويل", "بنراجع ونأكد بسرعة"),
                            ("refund", "استرداد كامل", "قبل الموعد بـ %d ساعة" % s['refund_hours'])):
         feats += '<li><span class="lx-fic">%s</span><span class="lx-ft"><b>%s</b><small>%s</small></span></li>' % (ic(icon), lab, sub)
-    hero = ('<section class="lx-hero"><img class="lx-bg" src="/static/hero.jpg" alt="" width="1568" height="672" fetchpriority="high">'
+    hero = ('<section class="lx-hero"><img class="lx-bg" src="/static/hero.jpg" alt="" width="1280" height="549" fetchpriority="high">'
             '<span class="lx-veil"></span><div class="lx-hero-in">'
             '<span class="lx-kick">حجز الملاعب أونلاين</span>'
             '<h1>احجز ملعبك بسهولة<br><em>وعيش متعة كرة القدم</em></h1>'

@@ -286,10 +286,7 @@ ICONS = {
  "moon": '<path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>',
 }
 def ic(n): return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">%s</svg>' % ICONS[n]
-LOGO = ('<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#12a150"/>'
-        '<rect x="8.5" y="11" width="23" height="18" rx="2.5" fill="none" stroke="#fff" stroke-opacity=".92" stroke-width="1.8"/>'
-        '<path d="M20 11v18" stroke="#fff" stroke-opacity=".92" stroke-width="1.8"/>'
-        '<circle cx="20" cy="20" r="3.6" fill="none" stroke="#fff" stroke-width="1.8"/></svg>')
+LOGO = ('<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#0a0a0b"/><circle cx="20" cy="20" r="10.4" fill="none" stroke="#a3e635" stroke-width="2.4"/><polygon points="20,15 24.755,18.455 22.939,24.045 17.061,24.045 15.245,18.455" fill="#a3e635"/><path d="M20 15V9.9M24.755 18.455l4.345-1.555M22.939 24.045l2.461 4.855M17.061 24.045l-2.461 4.855M15.245 18.455l-4.345-1.555" stroke="#a3e635" stroke-width="1.6" stroke-linecap="round"/></svg>')
 LAB = {'confirmed': ('مؤكد', 'ok'), 'held': ('قيد الدفع', 'warn'), 'awaiting': ('بانتظار التأكيد', 'info'), 'rejected': ('مرفوض', 'bad'),
        'cancelled': ('ملغي', 'neutral'), 'expired': ('انتهت المهلة', 'neutral'), 'failed': ('فشل', 'bad')}
 def badge(st, text=None):
@@ -327,14 +324,11 @@ fld.seq = 0
 def form(action, inner, confirm="", cls=""):
     return '<form method="post" action="%s"%s%s>%s%s</form>' % (action, (' data-confirm="%s"' % E(confirm)) if confirm else "", (' class="%s"' % cls) if cls else "", CS(), inner)
 
-FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%2312a150'/%3E"
-           "%3Crect x='8.5' y='11' width='23' height='18' rx='2.5' fill='none' stroke='%23fff' stroke-opacity='.9' stroke-width='1.8'/%3E"
-           "%3Cpath d='M20 11v18' stroke='%23fff' stroke-opacity='.9' stroke-width='1.8'/%3E"
-           "%3Ccircle cx='20' cy='20' r='3.6' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E")
+FAVICON = ("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2040%2040'%3E%3Crect%20width=%2240%22%20height=%2240%22%20rx=%2210%22%20fill=%22%230a0a0b%22/%3E%3Ccircle%20cx=%2220%22%20cy=%2220%22%20r=%2210.4%22%20fill=%22none%22%20stroke=%22%23a3e635%22%20stroke-width=%222.4%22/%3E%3Cpolygon%20points=%2220,15%2024.755,18.455%2022.939,24.045%2017.061,24.045%2015.245,18.455%22%20fill=%22%23a3e635%22/%3E%3Cpath%20d=%22M20%2015V9.9M24.755%2018.455l4.345-1.555M22.939%2024.045l2.461%204.855M17.061%2024.045l-2.461%204.855M15.245%2018.455l-4.345-1.555%22%20stroke=%22%23a3e635%22%20stroke-width=%221.6%22%20stroke-linecap=%22round%22/%3E%3C/svg%3E")
 HEAD = ('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">'
-        '<meta name="theme-color" content="#0a1430"><title>%s</title>'
+        '<meta name="theme-color" content="#0a0a0b"><title>%s</title>'
         '<link rel="icon" type="image/svg+xml" href="' + FAVICON.replace("%", "%%") + '">'
         '<link rel="preload" as="font" type="font/woff" href="/static/NotoSansArabic-Regular.woff" crossorigin>'
         '<link rel="preload" as="font" type="font/woff" href="/static/NotoSansArabic-Bold.woff" crossorigin>'
@@ -378,11 +372,11 @@ def shell(title, body, active="", actions="", sub=""):
             '<span class="t"><span class="uname">%s</span><span class="urole">%s</span></span></a>%s') % (
         E(who[:1]), E(who), rolelab,
         logout_form())
-    page = HEAD % (E(title) + " · ملاعب")
+    page = HEAD % (E(title) + " · يلا حجز")
     page += ('<body class="app"><a class="skip" href="#main">تخطّى إلى المحتوى</a>'
              '<div class="scrim" data-nav-close></div>'
              '<aside class="side" id="sidebar" aria-label="التنقل الرئيسي">'
-             '<div class="side-head"><div class="brand">%s<span>ملاعب<small>لوحة الإدارة</small></span></div>'
+             '<div class="side-head"><div class="brand">%s<span>يلا حجز<small>لوحة الإدارة</small></span></div>'
              '<button type="button" class="icon-btn side-x" data-nav-close aria-label="إغلاق القائمة">%s</button></div>'
              '<nav class="nav">%s</nav><div class="side-foot">%s</div></aside>'
              '<main class="content" id="main"><header class="topbar">'
@@ -396,12 +390,12 @@ def shell(title, body, active="", actions="", sub=""):
 def public(body, title="احجز ملعبك", width="", cls="", nav=""):
     who = getattr(_tl, 'who', '')
     link = '<a class="btn btn-ghost btn-sm" href="/admin">لوحة الإدارة</a>' if who else '<a class="btn btn-ghost btn-sm" href="/login">دخول الإدارة</a>'
-    page = HEAD % (E(title) + " · ملاعب")
+    page = HEAD % (E(title) + " · يلا حجز")
     page += ('<body class="pub%s"><a class="skip" href="#main">تخطّى إلى المحتوى</a><header class="pubbar"><div class="pub-in">'
-             '<a class="brand" href="/">%s<span>ملاعب<small>احجز .. العب .. استمتع</small></span></a>'
+             '<a class="brand" href="/">%s<span>يلا حجز<small>احجز .. العب .. استمتع</small></span></a>'
              '<div class="pub-nav">%s%s%s</div></div></header>'
              '<main class="wrap %s" id="main">%s</main>'
-             '<footer class="foot"><div class="foot-in"><span>ملاعب · نظام حجز الملاعب</span>'
+             '<footer class="foot"><div class="foot-in"><span>يلا حجز · نظام حجز الملاعب</span>'
              '<span class="dsep">الدفع عبر InstaPay</span><span class="ltr">%d</span></div></footer></body></html>') % (
         (" " + cls) if cls else "", LOGO, nav, THEME_TOGGLE, link, width, body, dt.date.today().year)
     return page.encode()
