@@ -1,0 +1,18 @@
+# never commit secrets or data
+secret.key
+*.key
+malaeb.db
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+# backups
+*.bak
+*.backup
+*.sql
+backup/
+backups/
+__pycache__/
+*.pyc
