@@ -158,6 +158,17 @@ def norm_phone(raw):
 def valid_ref(raw):
     r = clean((raw or "").translate(AR_DIGITS), 40, 4)
     return r if r and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _/\-]{2,38}[A-Za-z0-9]", r) else None
+def norm_bad(t):  # fold lookalikes before the bad-word match: diacritics/tatweel stripped, alef/yeh/teh-marbuta unified, repeated letters collapsed
+    t = re.sub(r"[\u064b-\u0652\u0670\u0656\u0657\u0640]", "", t or "")
+    t = t.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ٱ", "ا").replace("ى", "ي").replace("ئ", "ي").replace("ؤ", "و").replace("ة", "ه")
+    t = re.sub(r"(.)\1+", r"\1", t)
+    return t.lower()
+_BAD_SRC = ("خرا", "خول", "شرموط", "شرموطه", "منيوك", "عرص", "معرص", "ابن كلب", "يابن الكلب", "كلب", "حيوان", "بهيم",
+            "تيس", "غبي", "احمق", "متخلف", "عاهره", "زاني", "لعين",
+            "fuck", "fucking", "shit", "bitch", "asshole", "bastard", "dick", "pussy", "whore", "slut", "motherfucker")
+BAD_PAT = re.compile("|".join("(?<![0-9a-zء-ي])%s(?![0-9a-zء-ي])" % re.escape(norm_bad(w)) for w in _BAD_SRC))
+def bad_note(t):  # whole-word match only; nothing inside innocent words
+    return bool(t) and BAD_PAT.search(norm_bad(t)) is not None
 def safe_text(raw, maxlen, minlen=0):
     t = clean(raw, maxlen, minlen)
     return t if t is not None and not re.search(r"[<>{}\\`]", t) else None

@@ -824,13 +824,16 @@ class H(BaseHTTPRequestHandler):
         if b is None: self.miss(c); raise Bad("غير موجود.", 404)
         if b['status'] != 'held': return self.out(b"", 303, "/pay?t=" + b['token'])
         ref = valid_ref(f.get("transfer_ref", "")); note = safe_text(f.get("note", ""), 120) if f.get("note", "").strip() else ""
-        err = ""
+        err = ""; audited = False
         if ref is None: err = "مرجع التحويل غير صحيح (4 إلى 40 حرف أو رقم)."
         elif note is None: err = "الملاحظة فيها رموز غير مسموحة."
+        elif note and bad_note(note):
+            audit(c, ip, "note_rejected", "booking %d" % b['id']); audited = True  # the offending text is never stored or logged
+            err = "الملاحظة مش مناسبة. خلّيها محترمة أو سيبها فاضية."
         elif c.execute("select 1 from bookings where lower(transfer_ref)=lower(?) and id<>? and status in('awaiting','confirmed')", (ref, b['id'])).fetchone():
-            audit(c, ip, "duplicate_transfer_ref", "booking %d" % b['id']); err = "المرجع ده اتسجّل قبل كده على حجز تاني. اتأكد من المرجع أو كلّم صاحب الخدمة."
+            audit(c, ip, "duplicate_transfer_ref", "booking %d" % b['id']); audited = True; err = "المرجع ده اتسجّل قبل كده على حجز تاني. اتأكد من المرجع أو كلّم صاحب الخدمة."
         if err:
-            if not err.startswith("المرجع ده"): audit(c, ip, "invalid_input", "pay/submit: transfer_ref/note")
+            if not audited: audit(c, ip, "invalid_input", "pay/submit: transfer_ref/note")
             return self.out(public(pay_page(c, s, b, err, self.link_base()), "الدفع", "narrow"), 400)
         c.execute("update bookings set status='awaiting',held_until=null,transfer_ref=?,pay_note=?,submitted_at=? where id=? and status='held'", (ref, note, str(now()), b['id']))
         return self.out(b"", 303, "/pay?t=" + b['token'])
