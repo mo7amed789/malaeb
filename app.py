@@ -5,7 +5,7 @@ import core
 from core import *
 from core import _tl
 
-STATIC = {"app.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8", "FONT-LICENSE.txt": "text/plain; charset=utf-8",
+STATIC = {"app.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8", "theme.js": "application/javascript; charset=utf-8", "FONT-LICENSE.txt": "text/plain; charset=utf-8",
           "NotoSansArabic-Regular.woff": "font/woff", "NotoSansArabic-SemiBold.woff": "font/woff", "NotoSansArabic-Bold.woff": "font/woff",
           "hero.jpg": "image/jpeg", "pitch-1.jpg": "image/jpeg", "pitch-2.jpg": "image/jpeg"}
 def loopback_host(v):

@@ -279,9 +279,11 @@ ICONS = {
  "chev_right": '<path d="M9 18l6-6-6-6"/>',
  "chev_left": '<path d="M15 18l-6-6 6-6"/>',
  "logout": '<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
+ "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+ "moon": '<path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>',
 }
 def ic(n): return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">%s</svg>' % ICONS[n]
-LOGO = ('<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#2f4bd8"/>'
+LOGO = ('<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#12a150"/>'
         '<rect x="8.5" y="11" width="23" height="18" rx="2.5" fill="none" stroke="#fff" stroke-opacity=".92" stroke-width="1.8"/>'
         '<path d="M20 11v18" stroke="#fff" stroke-opacity=".92" stroke-width="1.8"/>'
         '<circle cx="20" cy="20" r="3.6" fill="none" stroke="#fff" stroke-width="1.8"/></svg>')
@@ -322,18 +324,18 @@ fld.seq = 0
 def form(action, inner, confirm="", cls=""):
     return '<form method="post" action="%s"%s%s>%s%s</form>' % (action, (' data-confirm="%s"' % E(confirm)) if confirm else "", (' class="%s"' % cls) if cls else "", CS(), inner)
 
-FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%232f4bd8'/%3E"
+FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%2312a150'/%3E"
            "%3Crect x='8.5' y='11' width='23' height='18' rx='2.5' fill='none' stroke='%23fff' stroke-opacity='.9' stroke-width='1.8'/%3E"
            "%3Cpath d='M20 11v18' stroke='%23fff' stroke-opacity='.9' stroke-width='1.8'/%3E"
            "%3Ccircle cx='20' cy='20' r='3.6' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E")
 HEAD = ('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-        '<meta name="robots" content="noindex"><meta name="color-scheme" content="light">'
+        '<meta name="robots" content="noindex"><meta name="color-scheme" content="light dark">'
         '<meta name="theme-color" content="#0a1430"><title>%s</title>'
         '<link rel="icon" type="image/svg+xml" href="' + FAVICON.replace("%", "%%") + '">'
         '<link rel="preload" as="font" type="font/woff" href="/static/NotoSansArabic-Regular.woff" crossorigin>'
         '<link rel="preload" as="font" type="font/woff" href="/static/NotoSansArabic-Bold.woff" crossorigin>'
-        '<link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script></head>')
+        '<script src="/static/theme.js"></script><link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script></head>')
 
 NAV_PLATFORM = [("العمليات", [("/admin", "dashboard", "لوحة التحكم"), ("/admin/bookings", "calendar", "حجوزات اليوم"),
                               ("/admin/queue", "inbox", "طابور التأكيد"), ("/platform/refunds", "refund", "الاسترداد")]),
@@ -353,6 +355,9 @@ def _nav(role, active, cnt):
                 href, ' class="on" aria-current="page"' if href == active else "", ic(icon), lab, ('<span class="cnt">%d</span>' % n) if n else "")
     return out
 
+THEME_TOGGLE = ('<button type="button" class="icon-btn theme-toggle" data-theme-toggle aria-label="تبديل الوضع الليلي" title="الوضع الليلي / النهاري">'
+                '<span class="ti ti-sun">%s</span><span class="ti ti-moon">%s</span></button>') % (ic("sun"), ic("moon"))
+
 def shell(title, body, active="", actions="", sub=""):
     who = getattr(_tl, 'who', ''); role = getattr(_tl, 'role', ''); cnt = getattr(_tl, 'counts', {})
     eyebrow = "لوحة المنصة" if role == 'platform' else "بوابة المالك"
@@ -371,9 +376,9 @@ def shell(title, body, active="", actions="", sub=""):
              '<main class="content" id="main"><header class="topbar">'
              '<button type="button" class="icon-btn menu-btn" data-nav-open aria-controls="sidebar" aria-expanded="false" aria-label="فتح القائمة">%s</button>'
              '<div class="tb-t"><div class="eyebrow">%s</div><h1>%s</h1>%s</div>'
-             '<div class="tb-a">%s</div></header><div class="page">%s</div></main></body></html>') % (
+             '<div class="tb-a">%s%s</div></header><div class="page">%s</div></main></body></html>') % (
         LOGO, ic("close"), _nav(role, active, cnt), foot, ic("menu"), eyebrow, E(title),
-        ('<p class="sub">%s</p>' % sub) if sub else "", actions, body)
+        ('<p class="sub">%s</p>' % sub) if sub else "", THEME_TOGGLE, actions, body)
     return page.encode()
 
 def public(body, title="احجز ملعبك", width="", cls="", nav=""):
@@ -382,11 +387,11 @@ def public(body, title="احجز ملعبك", width="", cls="", nav=""):
     page = HEAD % (E(title) + " · ملاعب")
     page += ('<body class="pub%s"><a class="skip" href="#main">تخطّى إلى المحتوى</a><header class="pubbar"><div class="pub-in">'
              '<a class="brand" href="/">%s<span>ملاعب<small>احجز .. العب .. استمتع</small></span></a>'
-             '<div class="pub-nav">%s%s</div></div></header>'
+             '<div class="pub-nav">%s%s%s</div></div></header>'
              '<main class="wrap %s" id="main">%s</main>'
              '<footer class="foot"><div class="foot-in"><span>ملاعب · نظام حجز الملاعب</span>'
              '<span class="dsep">الدفع عبر InstaPay</span><span class="ltr">%d</span></div></footer></body></html>') % (
-        (" " + cls) if cls else "", LOGO, nav, link, width, body, dt.date.today().year)
+        (" " + cls) if cls else "", LOGO, nav, THEME_TOGGLE, link, width, body, dt.date.today().year)
     return page.encode()
 
 DAYS_SHORT = ["اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت", "أحد"]

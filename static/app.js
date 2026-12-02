@@ -82,6 +82,15 @@
     });
   }
 
+  var themeBtn = document.querySelector("[data-theme-toggle]");
+  if (themeBtn) {
+    themeBtn.addEventListener("click", function () {
+      var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      try { localStorage.setItem("malaeb-theme", next); } catch (e) {}
+    });
+  }
+
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && body.classList.contains("nav-open")) setNav(false);
   });
