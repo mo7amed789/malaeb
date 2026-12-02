@@ -528,7 +528,7 @@ class H(BaseHTTPRequestHandler):
             stat("الأسبوع الحالي", money(wk['rev'] if pl else wk['oc']),
                  "من %s إلى %s · %d حجز مؤكد" % (dlabel(ws), dlabel(we), wk['n']), "", "trend"),
             stat("الشهر الحالي", money(mo['rev'] if pl else mo['oc']),
-                 "%s %d · من %d إلى %d · %d حجز مؤكد" % (MONTHS[mo1.month - 1], mo1.year, mo1.day, mo2.day, mo['n']), "", "calendar"))
+                 "%s %d · %d حجز مؤكد" % (MONTHS[mo1.month - 1], mo1.year, mo['n']), "", "calendar"))
         body = onboard + stats + totals + '<div class="cols"><div>%s%s</div><div>%s</div></div>' % (sched, chart, attn)
         sub = "%s · %s" % (dname(today), today)
         return self.out(shell("لوحة التحكم", body, "/admin", "", sub))
@@ -547,7 +547,7 @@ class H(BaseHTTPRequestHandler):
                 r['id'], hmx(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), E(r['phone']), eg(r['paid_total']), eg(sh) if sh is not None else "", badge(r['status']), act))
         t = tbl(["الوقت", "الملعب", "العميل", "المبلغ", "نصيب المنصة" if pl else "حصتك", "الحالة", ""], trs, empty("calendar", "لا حجوزات في اليوم ده", "أول ما حد يحجز هتلاقيه هنا."))
         g = slots_html(c, day, s, own, False)
-        body = daynav(day, "/admin/bookings") + stats + '<div class="card"><h3>الحجوزات</h3>%s</div>' % t + ('<div class="card-h"><h2>خريطة المواعيد</h2></div>' + g if g else "")
+        body = daynav(day, "/admin/bookings") + stats + '<div class="card"><h3>الحجوزات</h3>%s</div>' % t + ('<div class="card"><div class="card-h"><h3>خريطة المواعيد</h3><span class="muted small">«قفل الميعاد» يقفل موعد فاضي، و«فتح الميعاد» يرجّعه.</span></div>%s</div>' % g if g else "")
         return self.out(shell("حجوزات اليوم", body, "/admin/bookings"))
 
     def g_queue(self, c, s, q, own, today):
