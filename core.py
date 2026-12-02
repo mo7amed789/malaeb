@@ -446,6 +446,8 @@ def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True
         head = ('<div class="ph"><span class="p-ic">%s</span><div class="p-meta"><h3>%s</h3>'
                 '<span class="p-sub">%s</span></div>%s</div>') % (ic("pitch"), E(p['name']), sub, tag)
         if not show_head and len(ps) == 1: head = ""
+        if public_view and not inner:
+            inner = '<p class="muted small">كل مواعيد اليوم ده بدأت — اختار يوم تاني من الشريط فوق.</p>'
         out += '<div class="card pitch">%s<div class="slots">%s</div></div>' % (head, inner)
     return out
 

@@ -48,6 +48,14 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
         sm_ = pitch_slot(p_, s)
         while m_ + sm_ <= c_ * 60: starts.add(m_); m_ += sm_
     opts = "".join('<option value="%d"%s>%s</option>' % (m, ' selected' if pick == m else '', hm(m) + (" · بعد منتصف الليل" if m >= 1440 else "")) for m in sorted(starts))
+    # never show a time dropdown with no times in it: with nothing bookable the whole search form goes away
+    sform = ""
+    if starts:
+        sform = ('<form class="lx-search" method="get" action="/#slots" role="search" aria-label="ابحث عن موعد متاح">'
+                 '<div class="lx-f"><span class="lx-l">اختار التاريخ</span><input type="date" name="day" value="%s" min="%s" max="%s" lang="en-GB" required></div>'
+                 '<div class="lx-f"><span class="lx-l">اختار الوقت</span><select name="time"><option value="">كل المواعيد</option>%s</select></div>'
+                 '<button class="lx-go">%s<span>ابحث</span></button></form>') % (
+            d, lo_day, today + dt.timedelta(BOOK_AHEAD_DAYS), opts, ic("search"))
     feats = ""
     for icon, lab, sub in (("bolt", "حجز فوري", "من غير مكالمات"), ("wallet", "دفع عبر InstaPay", "تحويل مباشر وآمن"),
                            ("check", "تأكيد بعد التحويل", "بنراجع ونأكد بسرعة"),
@@ -57,15 +65,11 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
             '<span class="lx-veil"></span><div class="lx-hero-in">'
             '<span class="lx-kick">حجز الملاعب أونلاين</span>'
             '<h1>احجز ملعبك بسهولة<br><em>وعيش متعة كرة القدم</em></h1>'
-            '<p class="lx-lead">ملاعب مميزة · حجز سريع · أسعار مناسبة</p>'
-            '<form class="lx-search" method="get" action="/#slots" role="search" aria-label="ابحث عن موعد متاح">'
-            '<div class="lx-f"><span class="lx-l">اختار التاريخ</span><input type="date" name="day" value="%s" min="%s" max="%s" lang="en-GB" required></div>'
-            '<div class="lx-f"><span class="lx-l">اختار الوقت</span><select name="time"><option value="">كل المواعيد</option>%s</select></div>'
-            '<button class="lx-go">%s<span>ابحث</span></button></form>'
+            '<p class="lx-lead">ملاعب مميزة · حجز سريع · أسعار مناسبة</p>%s'
             '<ul class="lx-feats">%s</ul></div></section>') % (
-        d, lo_day, today + dt.timedelta(BOOK_AHEAD_DAYS), opts, ic("search"), feats)
+        sform, feats)
 
-    cards = ""
+    cards = ""; free_all = 0
     nowdt = now()
     for i, p in enumerate(ps):
         o_h, c_h = pitch_hours(p, s); m0 = o_h * 60; sm = pitch_slot(p, s)
@@ -77,6 +81,7 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
                              "and start_min<? and end_min>?", (p['id'], str(d), m + sm, m)).fetchone()
             if not busy and dt.datetime.combine(d, dt.time()) + dt.timedelta(minutes=m) > nowdt: free_n += 1
             m += sm
+        free_all += free_n
         daylab = "النهارده" if d == today else dname(d)
         av = ("<b>%d</b> موعد متاح %s" % (free_n, daylab)) if free_n else "مفيش مواعيد فاضلة %s" % daylab
         cards += ('<article class="lx-card"><a class="lx-card-img" href="#slots" aria-hidden="true" tabindex="-1">'
@@ -97,14 +102,23 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
                 '<a href="/?day=%s">مسح الفلتر</a></div>') % (dname(d), dl(d), hmx(pick), d)
     else:
         note = '<p class="lx-sec-p">اختار الموعد اللي يناسبك — الموعد بيتحجز لك طول ما إنت بتدفع.</p>'
-    slots = ('<section class="lx-sec" id="slots"><div class="lx-sh"><span class="lx-eyebrow">المواعيد</span>'
-             '<h2>اختار يومك وموعدك</h2>%s</div>') % note
-    slots += daynav(str(d), "/", lo_day, today + dt.timedelta(BOOK_AHEAD_DAYS))
-    if g is None:
-        slots += '<div class="card">%s</div>' % empty("pitch", "لا توجد ملاعب متاحة للحجز دلوقتي", "جرّب تاني بعد شوية.")
+    if not ps:
+        slots = ('<section class="lx-sec" id="slots"><div class="lx-sh"><span class="lx-eyebrow">المواعيد</span>'
+                 '<h2>الحجز هيفتح قريب</h2></div><div class="card">%s</div></section>') % empty(
+            "pitch", "المنصة لسه بتجهّز", "الملاعب والمواعيد هتظهر هنا أول ما تتضاف. ارجع لنا قريب إن شاء الله.")
     else:
-        slots += g + '<p class="muted small">الموعد «قيد الدفع» ممكن يفضى لو العميل مادفعش خلال %d دقيقة.</p>' % s['hold_min']
-    slots += '</section>'
+        slots = ('<section class="lx-sec" id="slots"><div class="lx-sh"><span class="lx-eyebrow">المواعيد</span>'
+                 '<h2>اختار يومك وموعدك</h2>%s</div>') % note
+        slots += daynav(str(d), "/", lo_day, today + dt.timedelta(BOOK_AHEAD_DAYS))
+        if not free_all:
+            tmr = d + dt.timedelta(1); hi = today + dt.timedelta(BOOK_AHEAD_DAYS)
+            act = ('<a class="btn btn-sm" href="/?day=%s">شوف %s</a>' % (tmr, dname(tmr))) if tmr <= hi else ""
+            slots += '<div class="card">%s</div>' % empty(
+                "calendar", "مفيش مواعيد فاضلة %s" % ("النهارده" if d == today else dname(d)),
+                "المواعيد اللي بدأت أو اتحجزت مش بتظهر للحجز. المواعيد بتتفتح كل يوم من أول الصبح، اختار يوم تاني من الشريط فوق.", act)
+        else:
+            slots += g + '<p class="muted small">الموعد «قيد الدفع» ممكن يفضى لو العميل مادفعش خلال %d دقيقة.</p>' % s['hold_min']
+        slots += '</section>'
 
     ip = s['instapay_handle']
     pay_a = ("حوّل على <b>%s</b> عبر InstaPay وبعدها ابعت رقم العملية من صفحة الدفع." % E(ip)) if ip else "الدفع عبر InstaPay — كلّم صاحب الملعب وهو هيبعتلك بيانات التحويل."
@@ -121,7 +135,7 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
              '<p>موعدك في ثواني — كل التفاصيل على الموبايل.</p>'
              '<a class="lx-btn lx-btn-w" href="#slots">احجز موعدك</a></div>'
              '<div class="lx-promo-art">%s</div></div></section>') % BALL
-    return hero + pitches + slots + faq + promo
+    return hero + pitches + slots + faq + (promo if ps else "")
 
 
 def book_form(c, s, p, d, a, errs=(), name="", phone=""):
