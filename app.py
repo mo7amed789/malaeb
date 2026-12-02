@@ -8,6 +8,13 @@ from core import _tl
 STATIC = {"app.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8", "FONT-LICENSE.txt": "text/plain; charset=utf-8",
           "NotoSansArabic-Regular.woff": "font/woff", "NotoSansArabic-SemiBold.woff": "font/woff", "NotoSansArabic-Bold.woff": "font/woff",
           "hero.jpg": "image/jpeg", "pitch-1.jpg": "image/jpeg", "pitch-2.jpg": "image/jpeg"}
+def loopback_host(v):
+    """True لو الـHost أو الـnetloc ده loopback (127.0.0.1 / ::1 / localhost) — بيتجاهل البورت وطريقة الكتابة."""
+    v = (v or "").strip().lower()
+    if v.startswith("["):
+        return v[1:v.find("]")] == "::1" if "]" in v else False
+    return v.split(":", 1)[0] in ("127.0.0.1", "localhost", "::1")
+
 FIELDS = {"/login": {"username", "password"}, "/setup": {"username", "password", "confirm", "code"}, "/logout": set(),
           "/account/password": {"current", "new", "confirm"}, "/hold": {"pitch", "day", "start", "name", "phone"},
           "/pay/submit": {"t", "transfer_ref", "note"}, "/cancel/confirm": {"t"}, "/admin/confirm": {"id"}, "/admin/reject": {"id", "reason"},
@@ -275,8 +282,13 @@ class H(BaseHTTPRequestHandler):
                     self.get(c, u.path, q, who)
                 else:
                     f = self.read_form(u.path)
-                    if self.headers.get("Origin") and urllib.parse.urlsplit(self.headers["Origin"]).netloc != self.headers.get("Host", ""):
-                        raise Bad("طلب مرفوض.", 403, "cross_origin", self.headers["Origin"][:80])
+                    org, hst = self.headers.get("Origin", ""), self.headers.get("Host", "")
+                    if org:
+                        onet = urllib.parse.urlsplit(org).netloc
+                        # loopback→loopback بنقبل حتى لو البورت أو طريقة الكتابة مختلفين (إضافة متصفح/بروكسي بيعدّلوا الهيدرز)
+                        if onet != hst and not (loopback_host(onet) and loopback_host(hst)):
+                            raise Bad("طلب مرفوض. جرّب نافذة InPrivate — ممكن إضافة في المتصفح أو بروكسي/VPN بيغيّر الطلب.", 403,
+                                      "cross_origin", "origin=%r host=%r" % (org[:80], hst[:80]))
                     if not hmac.compare_digest(f.get("_csrf", ""), _tl.csrf):
                         if rate_ok("aud:" + ip, 30, 600): audit(c, ip, "csrf_fail", "%s %s" % (self.command, u.path.split("?")[0][:60]), _tl.who)
                         return self.out(self.session_page(), 403)
