@@ -260,7 +260,7 @@ class H(BaseHTTPRequestHandler):
             if rf['n']: item("bad", "refund", "<b>%d</b> استرداد مستني التحويل بإجمالي <b>%s ج</b>" % (rf['n'], eg(rf['a'])), "/platform/refunds", "الاسترداد")
             un = c.execute("select count(distinct owner_id) n,coalesce(sum(owner_cut),0) a from bookings where status='confirmed' and settlement_id is null and day<=?", (str(today),)).fetchone()
             if un['a']: item("info", "wallet", "مستحقات لسه متسوّتش لـ <b>%d</b> مالك بإجمالي <b>%s ج</b>" % (un['n'], eg(un['a'])), "/platform", "التسوية")
-            if not s['instapay_handle']: item("bad", "alert", "لم يتم إدخال عنوان InstaPay. العملاء مش هيعرفوا يحوّلوا لمين.", "/admin/settings", "إدخاله")
+            if not s['instapay_handle']: item("bad", "alert", "لم يتم إدخال عنوان InstaPay. العملاء مش هيعرفوا يحوّلوا لمين.", "/admin/settings", "الإعدادات")
         else:
             un = c.execute("select coalesce(sum(owner_cut),0) a from bookings where status='confirmed' and settlement_id is null and owner_id=?", (own,)).fetchone()
             if un['a']: item("info", "wallet", "مستحقاتك اللي لسه متسوّتش: <b>%s ج</b>" % eg(un['a']))
@@ -405,10 +405,11 @@ class H(BaseHTTPRequestHandler):
         for o in ow:
             r = c.execute("select count(*) n,coalesce(sum(paid_total),0) a,coalesce(sum(platform_cut),0) pc,coalesce(sum(owner_cut),0) oc,coalesce(sum(case when settlement_id is null then owner_cut end),0) un,coalesce(sum(settlement_id is null),0) nu from bookings where owner_id=? and status='confirmed' and day=?", (o['id'], day)).fetchone()
             dd = c.execute("select coalesce(sum(owner_cut),0) d,count(*) n from bookings where owner_id=? and status='cancelled' and settlement_id is not null and adj_settlement_id is null", (o['id'],)).fetchone()
+            tr = c.execute("select coalesce(sum(owed),0) from settlements where owner_id=? and period_start=?", (o['id'], day)).fetchone()[0]
             act = form("/platform/settle", '<input type="hidden" name="owner_id" value="%d"><input type="hidden" name="day" value="%s"><button class="btn btn-sm">تم تحويل مستحقات اليوم</button>' % (o['id'], day), "تسجيل تحويل مستحقات اليوم للمالك؟") if (r['nu'] or dd['n']) else ""
             trs.append('<tr><td><b>%s</b></td><td>%d</td><td class="n">%s</td><td class="n">%s</td><td class="n">%s</td><td class="n">%s</td><td class="n">%s</td><td class="n"><b>%s</b></td><td>%s</td></tr>' % (
-                E(o['name']), r['n'], eg(r['a']), eg(r['pc']), eg(r['oc']), neg(dd['d']) if dd['d'] else "0", eg(r['oc'] - r['un']), (eg(r['un'] - dd['d']) if r['un'] - dd['d'] >= 0 else neg(dd['d'] - r['un'])), act))
-        t = tbl(["المالك", "حجوزات مؤكدة", "المدفوع", "نصيب المنصة", "مستحق للمالك", "خصومات", "اتحوّل", "الصافي المستحق", ""], trs, empty("users", "لسه مفيش مالكين", "أضف المالك الأول وهتظهر التسوية هنا.", '<a class="btn" href="/platform/owners">إضافة مالك</a>'))
+                E(o['name']), r['n'], eg(r['a']), eg(r['pc']), eg(r['oc']), neg(dd['d']) if dd['d'] else "0", eg(tr), (eg(r['un'] - dd['d']) if r['un'] - dd['d'] >= 0 else neg(dd['d'] - r['un'])), act))
+        t = tbl(["المالك", "حجوزات مؤكدة", "المدفوع", "نصيب المنصة", "مستحق للمالك", "خصم معلّق", "اتحوّل فعلاً لليوم ده", "الصافي المستحق", ""], trs, empty("users", "لسه مفيش مالكين", "أضف المالك الأول وهتظهر التسوية هنا.", '<a class="btn" href="/platform/owners">إضافة مالك</a>'))
         dlist = c.execute("select b.*,p.name pn,o.name oname from bookings b join pitches p on p.id=b.pitch_id join owners o on o.id=b.owner_id where b.status='cancelled' and b.settlement_id is not null and b.adj_settlement_id is null").fetchall()
         dts = "" if not dlist else '<div class="card"><h3>خصومات معلّقة على المالكين</h3><p class="muted small">حجوزات اتسوّت وبعدين اتلغت. بتتخصم تلقائي من التسوية الجاية للمالك.</p>%s</div>' % tbl(["المالك", "الحجز", "العميل", "الخصم (نصيب المالك)"], ['<tr><td>%s</td><td>%s · %s</td><td>%s</td><td class="n">%s</td></tr>' % (E(x['oname']), ref(x['pay_ref']), when(x['day'], x['start_min']), E(x['name']), neg(x['owner_cut'])) for x in dlist])
         ss = c.execute("select s.*,o.name oname from settlements s join owners o on o.id=s.owner_id order by s.id desc limit 30").fetchall()
