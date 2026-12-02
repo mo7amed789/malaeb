@@ -82,10 +82,10 @@ def home_page(c, s, d, pick, g, today):
                   '<span class="lx-price">من <b>%d</b> ج<small> / ساعة</small></span>'
                   '<a class="lx-btn" href="#slots">احجز الآن</a></div></div></article>') % (
             (i % 2) + 1, E(p['name']), E(p['size']), E(p['oname']), hm(m0), hm(s['close_h'] * 60), av, lo)
-    pitches = ('' if not cards else '<section class="lx-sec" id="pitches"><div class="lx-sh">'
+    pitches = ('' if not cards else ('<section class="lx-sec" id="pitches"><div class="lx-sh">'
                '<span class="lx-eyebrow">ملاعبنا</span><h2>اختار ملعبك</h2>'
                '<p class="lx-sec-p">ملاعب معتمدة بأسعار واضحة — كل الأسعار لساعة كاملة.</p></div>'
-               '<div class="lx-grid%s">%s</div></section>') % (' one' if len(ps) == 1 else '', cards)
+               '<div class="lx-grid%s">%s</div></section>') % (' one' if len(ps) == 1 else '', cards))
 
     if pick is not None:
         note = (                '<div class="lx-sres">نتايج البحث: <b>%s</b> %s · الساعة <b>%s</b>'
@@ -280,7 +280,10 @@ class H(BaseHTTPRequestHandler):
         if path.startswith("/static/"):
             n = path[8:]
             if n not in STATIC: raise Bad("غير موجود.", 404)
-            return self.out(open(os.path.join(BASE, "static", n), "rb").read(), 200, None, STATIC[n], "public, max-age=300")
+            try:
+                with open(os.path.join(BASE, "static", n), "rb") as fh: data = fh.read()
+            except OSError: raise Bad("غير موجود.", 404)
+            return self.out(data, 200, None, STATIC[n], "public, max-age=300")
         if path == "/":
             d = to_day(q["day"]) if q.get("day") else today
             d = min(max(d, today), today + dt.timedelta(BOOK_AHEAD_DAYS))

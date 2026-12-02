@@ -59,6 +59,17 @@ TEXT_KEYS = ('instapay_handle', 'instapay_note', 'confirm_by')
 def db():
     c = sqlite3.connect(DB, timeout=10, isolation_level=None); c.row_factory = sqlite3.Row; return c
 def now(): return dt.datetime.now().replace(microsecond=0)
+def seed_demo(c):
+    """OPT-IN demo data (MALAEB_DEMO=1). Never runs by default. Random admin password, printed once, must be changed at first login."""
+    if c.execute("select 1 from users where role='platform'").fetchone(): return
+    pw = secrets.token_urlsafe(12)
+    sl, h = mk_hash(pw)
+    c.execute("insert into users(username,role,salt,hash,must_change,created) values(?,?,?,?,?,?)", ('admin', 'platform', sl, h, 1, now().isoformat()))
+    oid = c.execute("insert into owners(name) values(?)", ('ملاعب النجوم',)).lastrowid
+    for nm, sz, pr, ev in (('النجوم 1', 'خماسي', 300, 400), ('النجوم 2', 'خماسي', 300, 400), ('الفرسان 1', 'سباعي', 450, 600), ('الفرسان 2', 'خماسي', 350, 450)):
+        c.execute("insert into pitches(owner_id,name,size,price,evening_price,active) values(?,?,?,?,?,?)", (oid, nm, sz, pr, ev, 1))
+    print("DEMO MODE: platform admin 'admin' temporary password: %s (change required at first login)" % pw, flush=True)
+
 def init():
     old = os.umask(0o077)
     try:
@@ -77,20 +88,7 @@ def init():
         create unique index if not exists uq_active_slot on bookings(pitch_id,day,start_min) where status in('held','awaiting','confirmed');
         create unique index if not exists uq_token on bookings(token) where token is not null;""")
         for k, v in DEFAULTS.items(): c.execute("insert or ignore into settings values(?,?)", (k, v))
-        # first-run demo seed: one platform admin + a couple of pitches so the UI is immediately usable
-        if not c.execute("select 1 from users where role='platform'").fetchone():
-            sl, h = mk_hash('demo1234')
-            c.execute("insert into users(username,role,salt,hash,must_change,created) values(?,?,?,?,?,?)",
-                      ('admin', 'platform', sl, h, 0, now().isoformat()))
-            oid = c.execute("insert into owners(name) values(?)", ('ملاعب النجوم',)).lastrowid
-            c.execute("insert into pitches(owner_id,name,size,price,evening_price,active) values(?,?,?,?,?,?)",
-                      (oid, 'النجوم 1', 'خماسي', 300, 400, 1))
-            c.execute("insert into pitches(owner_id,name,size,price,evening_price,active) values(?,?,?,?,?,?)",
-                      (oid, 'النجوم 2', 'خماسي', 300, 400, 1))
-            c.execute("insert into pitches(owner_id,name,size,price,evening_price,active) values(?,?,?,?,?,?)",
-                      (oid, 'الفرسان 1', 'سباعي', 450, 600, 1))
-            c.execute("insert into pitches(owner_id,name,size,price,evening_price,active) values(?,?,?,?,?,?)",
-                      (oid, 'الفرسان 2', 'خماسي', 350, 450, 1))
+        if os.environ.get("MALAEB_DEMO") == "1": seed_demo(c)
         c.close()
     finally:
         os.umask(old)
