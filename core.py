@@ -81,6 +81,7 @@ def init():
         create table if not exists customers(id integer primary key,phone text unique,name text,created text);
         create table if not exists audit(id integer primary key,ts text,ip text,event text,detail text,username text);
         create table if not exists activity(sid text primary key,last int);
+        create table if not exists blocks(pitch_id int,day text,start_min int,primary key(pitch_id,day,start_min));
         create table if not exists refunds(id integer primary key,booking_id int,amount int,reason text,created text,status text default 'pending',done_at text);
         create table if not exists attempts(username text primary key,fails int default 0,locked_until text,last text);
         create table if not exists pitches(id integer primary key,owner_id int,name text,size text,price integer,evening_price integer default 0,active integer default 1,fee_override integer,open_h integer,close_h integer,slot_min integer);
@@ -240,6 +241,8 @@ def hour_opts(value, lo=0, hi=23, none_label=None):
     return o + (('<option value="24"%s>%s</option>' % (' selected' if v0 == 24 else '', none_label)) if none_label else "")
 DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 def dname(d): return DAYS[d.weekday()]
+MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+def dlabel(d): return "%s %d %s" % (dname(d), d.day, MONTHS[d.month - 1])
 def week_start(d): return d - dt.timedelta(days=(d.weekday() - 5) % 7)  # Saturday
 def price(p, s, start):
     v = p['evening_price'] if p['evening_price'] and s['evening_from'] < 24 and start >= s['evening_from'] * 60 else p['price']
@@ -438,7 +441,7 @@ def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True
     ps = c.execute(q + " order by p.id", pr).fetchall()
     if not ps: return None
     out = ('<div class="legend"><span class="badge b-ok">متاح</span><span class="badge b-bad">محجوز</span>'
-           '<span class="badge b-warn">قيد الدفع</span><span class="badge b-info">بانتظار التأكيد</span></div>')
+           '<span class="badge b-warn">قيد الدفع</span><span class="badge b-info">بانتظار التأكيد</span><span class="badge b-neutral">مقفول</span></div>')
     nowdt = now()
     for p in ps:
         inner = ""; free = 0; sep_done = False
@@ -457,12 +460,26 @@ def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True
             elif start <= nowdt:
                 if not public_view:
                     inner += '<span class="slot past"><span class="slot-t">%s</span><span class="slot-px">انتهى</span></span>' % lab
+            elif c.execute("select 1 from blocks where pitch_id=? and day=? and start_min=?", (p['id'], day, m)).fetchone():
+                if public_view:
+                    inner += '<span class="slot closed"><span class="slot-t">%s</span><span class="slot-px">مقفول</span></span>' % lab
+                elif start > nowdt:
+                    inner += ('<span class="slot closed"><span class="slot-t">%s</span><span class="slot-px">مقفول</span>'
+                              + form("/admin/block", '<input type="hidden" name="pitch" value="%d"><input type="hidden" name="day" value="%s"><input type="hidden" name="start" value="%d"><input type="hidden" name="op" value="open"><button class="blk-btn" title="فتح الميعاد">فتح الميعاد</button>' % (p['id'], day, m))
+                              + '</span>') % lab
+                else:
+                    inner += '<span class="slot closed"><span class="slot-t">%s</span><span class="slot-px">مقفول</span></span>' % lab
             elif public_view:
                 free += 1
                 cls = "slot free" + (" pick" if pick is not None and m == pick else "")
                 inner += ('<a class="%s" href="/book?pitch=%d&amp;day=%s&amp;start=%d" title="احجز من %s إلى %s" '
                           'aria-label="احجز %s بسعر %s جنيه"><span class="slot-t">%s</span><span class="slot-px">%s ج</span></a>') % (
                     cls, p['id'], day, m, lab, end_text(m, m + sm), lab, total_pounds(p, s, m), lab, total_pounds(p, s, m))
+            elif start > nowdt:
+                free += 1
+                inner += ('<span class="slot free"><span class="slot-t">%s</span><span class="slot-px">%s ج</span>'
+                          + form("/admin/block", '<input type="hidden" name="pitch" value="%d"><input type="hidden" name="day" value="%s"><input type="hidden" name="start" value="%d"><input type="hidden" name="op" value="close"><button class="blk-btn" title="قفل الميعاد">قفل الميعاد</button>' % (p['id'], day, m))
+                          + '</span>') % (lab, total_pounds(p, s, m))
             else:
                 free += 1
                 inner += '<span class="slot free"><span class="slot-t">%s</span><span class="slot-px">%s ج</span></span>' % (lab, total_pounds(p, s, m))

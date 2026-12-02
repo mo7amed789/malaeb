@@ -20,7 +20,7 @@ def loopback_host(v):
 FIELDS = {"/login": {"username", "password"}, "/setup": {"username", "password", "confirm", "code"}, "/logout": set(),
           "/account/password": {"current", "new", "confirm"}, "/hold": {"pitch", "day", "start", "name", "phone"},
           "/pay/submit": {"t", "transfer_ref", "note"}, "/cancel/confirm": {"t"}, "/admin/confirm": {"id"}, "/admin/reject": {"id", "reason"},
-          "/admin/cancel": {"id", "day"}, "/admin/hours": {"open_h", "close_h", "slot_min", "evening_from", "hold_min", "platform_fee", "instapay_handle", "instapay_note", "refund_hours", "idle_owner_min", "idle_admin_min"},
+          "/admin/cancel": {"id", "day"}, "/admin/block": {"pitch", "day", "start", "op"}, "/admin/hours": {"open_h", "close_h", "slot_min", "evening_from", "hold_min", "platform_fee", "instapay_handle", "instapay_note", "refund_hours", "idle_owner_min", "idle_admin_min"},
           "/admin/pitch": {"id", "owner_id", "name", "size", "price", "evening_price", "fee_override", "active", "open_h", "close_h", "slot_min"},
           "/platform/owner": {"name", "username"}, "/platform/ownerlogin": {"owner_id", "username"}, "/platform/resetpw": {"owner_id"},
           "/platform/refund/done": {"id"}, "/platform/settle": {"owner_id", "day"}}
@@ -519,7 +519,17 @@ class H(BaseHTTPRequestHandler):
         sched = tbl(["الوقت", "الملعب", "العميل", "الحالة"], ['<tr><td class="num">%s</td><td>%s</td><td>%s<div class="muted small"><a class="ltr" href="tel:%s">%s</a></div></td><td>%s</td></tr>' % (hmx(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), E(r['phone']), badge(r['status'])) for r in rows],
                     empty("calendar", "مفيش حجوزات النهارده", "الحجوزات المؤكدة هتظهر هنا."))
         sched = '<div class="card"><div class="card-h"><h3>جدول اليوم</h3><a class="btn btn-ghost btn-sm" href="/admin/bookings">كل الحجوزات</a></div>%s</div>' % sched
-        body = onboard + stats + '<div class="cols"><div>%s%s</div><div>%s</div></div>' % (sched, chart, attn)
+        # period totals: same basis as the daily card above (confirmed bookings by booking day; owner_cut for owners, paid_total for the platform)
+        we = ws + dt.timedelta(6)
+        mo1 = today.replace(day=1); mo2 = (mo1 + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+        mo = self.agg(c, own, mo1, mo2)
+        totals = ('<div class="card"><div class="card-h"><h3>الإجماليات</h3><span class="muted small">حجوزات مؤكدة حسب يوم الحجز</span></div>'
+                  '<div class="stats in-card">%s%s</div></div>') % (
+            stat("الأسبوع الحالي", money(wk['rev'] if pl else wk['oc']),
+                 "من %s إلى %s · %d حجز مؤكد" % (dlabel(ws), dlabel(we), wk['n']), "", "trend"),
+            stat("الشهر الحالي", money(mo['rev'] if pl else mo['oc']),
+                 "%s %d · من %d إلى %d · %d حجز مؤكد" % (MONTHS[mo1.month - 1], mo1.year, mo1.day, mo2.day, mo['n']), "", "calendar"))
+        body = onboard + stats + totals + '<div class="cols"><div>%s%s</div><div>%s</div></div>' % (sched, chart, attn)
         sub = "%s · %s" % (dname(today), today)
         return self.out(shell("لوحة التحكم", body, "/admin", "", sub))
 
@@ -680,6 +690,7 @@ class H(BaseHTTPRequestHandler):
     def post(self, c, path, f, who):
         s = S(c); own = who if isinstance(who, int) else None; ip = self.ip()
         if path == "/login": return self.p_login(c, f, ip)
+        if path == "/admin/block": return self.p_block(c, f, who)
         if path == "/setup": return self.p_setup(c, f, ip)
         if path == "/logout":
             if self.user: c.execute("update users set pw_ver=pw_ver+1 where id=?", (self.user['id'],))  # kills this session server-side
@@ -870,6 +881,26 @@ class H(BaseHTTPRequestHandler):
         b = c.execute("select b.*,p.name pn from bookings b join pitches p on p.id=b.pitch_id where b.id=?", (b['id'],)).fetchone()
         return self.out(public(cancel_card(c, b, s), "حجزك", "narrow"))
 
+    def p_block(self, c, f, who):
+        """Owner/platform closes or reopens one slot on one day. Blocked slots are stored per pitch+day+start, so closing today never touches tomorrow."""
+        s = S(c)
+        pid = to_int(f.get("pitch", ""), 1, 10 ** 9, "الملعب"); d = to_day(f.get("day", "")); a = to_int(f.get("start", ""), 0, 2000, "الموعد")
+        op = f.get("op", "")
+        if op not in ("close", "open"): raise Bad("طلب غير صحيح.", 400, "invalid_input", "block op")
+        p = c.execute("select * from pitches where id=?", (pid,)).fetchone()
+        if not p or (who != "platform" and p['owner_id'] != who): raise Bad("غير موجود.", 404, "idor_attempt", "block pitch %d" % pid)
+        if not slot_ok(p, s, a): raise Bad("الموعد غير صحيح.", 400, "invalid_input", "block slot not on grid")
+        if op == "close":
+            if dt.datetime.combine(d, dt.time()) + dt.timedelta(minutes=a) <= now(): raise Bad("الموعد ده عدّى، مش محتاج قفل.", 400, "invalid_input", "block past slot")
+            if c.execute("select 1 from bookings where pitch_id=? and day=? and status in('held','awaiting','confirmed') and start_min<? and end_min>?", (pid, str(d), a + pitch_slot(p, s), a)).fetchone():
+                raise Bad("مينفعش تقفل الميعاد ده: عليه حجز شغّال. اقفل ميعاد فاضي بس، أو ابدأ بإلغاء الحجز.", 400, "invalid_input", "block booked slot")
+            c.execute("insert or ignore into blocks(pitch_id,day,start_min) values(?,?,?)", (pid, str(d), a))
+            audit(c, self.ip(), "slot_blocked", "pitch %d %s %s" % (pid, d, hm(a)), _tl.who)
+        else:
+            c.execute("delete from blocks where pitch_id=? and day=? and start_min=?", (pid, str(d), a))
+            audit(c, self.ip(), "slot_unblocked", "pitch %d %s %s" % (pid, d, hm(a)), _tl.who)
+        return self.out(b"", 303, "/admin/bookings?day=" + str(d))
+
     def p_hours(self, c, f, who):
         self.need_platform(who); v = {}
         for k, lo, hi, nm in (("open_h", 0, 23, "ساعة الفتح"), ("close_h", 1, 27, "ساعة الإغلاق"), ("evening_from", 0, 24, "بداية السعر المسائي"), ("hold_min", 1, 240, "مهلة الدفع"), ("refund_hours", 0, 72, "مهلة الاسترداد"), ("platform_fee", 0, 10000, "عمولة المنصة"), ("idle_owner_min", 1, 240, "خروج المالك التلقائي"), ("idle_admin_min", 1, 120, "خروج أدمن المنصة")):
@@ -954,6 +985,8 @@ def slot_check(c, s, pid_raw, day_raw, start_raw):
     if d < t or d > dt.date.today() + dt.timedelta(BOOK_AHEAD_DAYS): raise Bad("التاريخ خارج الفترة المسموحة للحجز.", 400, "invalid_input", "day out of range")
     if not slot_ok(p, s, a): raise Bad("الموعد غير صحيح.", 400, "invalid_input", "slot not on grid")
     if dt.datetime.combine(d, dt.time()) + dt.timedelta(minutes=a) <= now(): raise Bad("الموعد ده عدّى.", 400, "invalid_input", "slot in the past")
+    if c.execute("select 1 from blocks where pitch_id=? and day=? and start_min=?", (p['id'], str(d), a)).fetchone():
+        raise Bad("الميعاد ده مقفول من صاحب الملعب.", 400, "invalid_input", "slot blocked")
     return p, d, a
 
 

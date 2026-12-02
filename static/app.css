@@ -417,6 +417,14 @@ a.slot.free:hover .slot-px{background:rgba(255,255,255,.16);border-color:rgba(25
 .slot.past{background:var(--surface-2);border-color:var(--line);
   background-image:repeating-linear-gradient(45deg,transparent 0 6px,rgba(102,112,133,.05) 6px 12px)}
 .slot.past .slot-t{color:var(--muted-2);font-weight:600}
+.slot.closed{background:repeating-linear-gradient(-45deg,var(--surface-2) 0 7px,var(--neutral-l) 7px 14px);color:var(--muted);border:1px dashed var(--line-d)}
+.slot.closed .slot-t{color:var(--muted)}
+.slot.closed .slot-px{background:var(--neutral-l);color:var(--muted)}
+.blk-btn{min-height:22px;padding:1px 9px;font-size:10.5px;font-weight:700;border-radius:999px;margin-top:3px;
+  background:var(--surface);color:var(--muted);border:1px solid var(--line);box-shadow:none}
+.blk-btn:hover{background:var(--surface-2);color:var(--ink);border-color:var(--line-d);box-shadow:none;transform:none}
+.slot.closed .blk-btn{background:var(--ok-soft);color:var(--brand-ink);border-color:var(--ok-line)}
+.stats.in-card{margin-bottom:0}
 .slot.past .slot-px{color:var(--muted);background:transparent;border-color:var(--line)}
 .legend{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 16px;padding:10px 12px;
   background:rgba(255,255,255,.8);backdrop-filter:blur(8px);border:1px solid var(--line);
