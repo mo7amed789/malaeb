@@ -26,6 +26,23 @@ def err_html(code, msg=None):
     return public('<div class="card"><h2>%s</h2><p>%s</p><a class="btn btn-ghost" href="/">الصفحة الرئيسية</a></div>' % (E(t), E(msg or MSG_GENERIC)), t, "narrow")
 
 
+# One-time temp passwords live in RAM only: token -> (username, pw, role_label, expiry).
+# The POST redirects to a GET that reads it, so a refresh shows the same password instead of
+# silently minting a new one (which would break the password the admin already wrote down).
+TEMP_PW = {}
+TEMP_TTL = 600
+
+
+def temp_put(username, pw, role_label):
+    t = time.time()
+    for k in [k for k, v in list(TEMP_PW.items()) if v[3] < t]: TEMP_PW.pop(k, None)
+    if len(TEMP_PW) > 200:
+        for k in sorted(TEMP_PW, key=lambda k: TEMP_PW[k][3])[:100]: TEMP_PW.pop(k, None)
+    tok = secrets.token_urlsafe(18)
+    TEMP_PW[tok] = (username, pw, role_label, t + TEMP_TTL)
+    return tok
+
+
 def bk_by_token(c, t):
     if not TOKEN_RE.fullmatch(t or ""): return None
     return c.execute("select b.*,p.name pn from bookings b join pitches p on p.id=b.pitch_id where b.token=?", (t,)).fetchone()
@@ -225,7 +242,7 @@ class H(BaseHTTPRequestHandler):
     def guard(self, c, path, who):
         if not path.startswith(("/admin", "/platform", "/account")): return None
         if c.execute("select 1 from users where role='platform'").fetchone() is None: return "/setup"
-        if who is None: return "/login"
+        if who is None: return "/login?expired=1" if getattr(self, "had_session", False) else "/login"
         if self.user['must_change'] and path != "/account/password": return "/account/password"
         return None
     def do_GET(self): self.run("GET")
@@ -240,7 +257,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 if not rate_ok("req:" + ip, 300, 60): raise Bad("طلبات كتير. استنى شوية وحاول تاني.", 429)
                 c = db(); sweep(c)
-                ck = self.cookies(); mc = ck.get("mc", "")
+                ck = self.cookies(); mc = ck.get("mc", ""); self.had_session = bool(ck.get("s"))
                 if not re.fullmatch(r"[0-9a-f]{32}", mc):
                     mc = secrets.token_hex(16); self.cookies_out.append("mc=%s%s; Max-Age=31536000" % (mc, cookie_attrs()))
                 _tl.csrf = csrf_for(mc); self.mc = mc
@@ -260,7 +277,9 @@ class H(BaseHTTPRequestHandler):
                     f = self.read_form(u.path)
                     if self.headers.get("Origin") and urllib.parse.urlsplit(self.headers["Origin"]).netloc != self.headers.get("Host", ""):
                         raise Bad("طلب مرفوض.", 403, "cross_origin", self.headers["Origin"][:80])
-                    if not hmac.compare_digest(f.get("_csrf", ""), _tl.csrf): raise Bad("انتهت صلاحية الصفحة. حدّث الصفحة وحاول تاني.", 403, "csrf_fail", u.path)
+                    if not hmac.compare_digest(f.get("_csrf", ""), _tl.csrf):
+                        if rate_ok("aud:" + ip, 30, 600): audit(c, ip, "csrf_fail", "%s %s" % (self.command, u.path.split("?")[0][:60]), _tl.who)
+                        return self.out(self.session_page(), 403)
                     f.pop("_csrf", None)
                     if g and u.path != "/logout": return self.out(b"", 303, g)
                     self.post(c, u.path, f, who)
@@ -291,7 +310,26 @@ class H(BaseHTTPRequestHandler):
         return f
 
     def need_platform(self, who):
-        if who != "platform": raise Bad("للمنصة فقط.", 403, "forbidden", "platform-only")
+        if who != "platform": raise Bad("غير موجود.", 404, "idor_attempt", "platform-only")
+
+    def only_platform_admin(self, c):
+        """True when the signed-in platform admin is the only one: losing this password locks everyone out."""
+        if getattr(self, "user", None) is None or self.user['role'] != 'platform': return False
+        return c.execute("select count(*) from users where role='platform'").fetchone()[0] == 1
+
+    def dest(self, c, u):
+        """Where a signed-in user belongs: /admin renders each role's own dashboard."""
+        if u['must_change']: return "/account/password"
+        if u['role'] != 'platform' and not c.execute("select 1 from pitches where owner_id=? limit 1", (u['owner_id'],)).fetchone():
+            return "/admin/settings?first=1"
+        return "/admin"
+
+    def session_page(self):
+        return public('<div class="card auth-card"><div class="auth-head"><h2>انتهت الجلسة</h2>'
+                      '<p class="muted">الصفحة دي كانت مفتوحة فترة طويلة، أو الجلسة اتقفلت من جهاز تاني. اللي عملته محصلش حفظ. '
+                      'سجّل دخولك تاني وارجع للصفحة اللي كنت فيها.</p></div>'
+                      '<div class="row"><a class="btn" href="/login">تسجيل الدخول</a><a class="btn btn-ghost" href="/">الصفحة الرئيسية</a></div></div>',
+                      "انتهت الجلسة", "auth")
 
     # ============================================================ GET
     def get(self, c, path, q, who):
@@ -320,18 +358,22 @@ class H(BaseHTTPRequestHandler):
             if b is None: self.miss(c); raise Bad("الرابط غير صحيح.", 404)
             return self.out(public(cancel_card(c, b, s) if path == "/cancel" else pay_page(c, s, b, base=self.link_base()), "حجزك", "narrow"))
         if path == "/login":
-            if who is not None: return self.out(b"", 303, "/admin")
+            if who is not None: return self.out(b"", 303, self.dest(c, self.user))
             if c.execute("select 1 from users where role='platform'").fetchone() is None: return self.out(b"", 303, "/setup")
-            return self.out(public(self.loginform(), "دخول", "auth"))
+            note = ("تم تسجيل الخروج. تقدر تدخل تاني في أي وقت." if q.get("out") else
+                    "انتهت جلستك أو اتقفلت من جهاز تاني. سجّل دخولك تاني وكمّل من حيث ما كنت." if q.get("expired") else "")
+            return self.out(public(self.loginform(note=note), "دخول", "auth"))
         if path == "/setup":
             if c.execute("select 1 from users where role='platform'").fetchone(): return self.out(b"", 303, "/login")
             return self.out(public(self.setupform(), "الإعداد الأول", "auth"))
         if path == "/account/password":
-            forced = bool(self.user['must_change'])
-            return self.out(public(self.pwform(forced), "كلمة السر", "auth") if forced else shell("حسابي", self.pwform(False), ""))
+            forced = bool(self.user['must_change']); solo = self.only_platform_admin(c)
+            if forced: return self.out(public(self.pwform(True, solo=solo), "كلمة السر", "auth"))
+            return self.out(shell("حسابي", self.pwform(False, ok=bool(q.get("changed")), solo=solo), ""))
         # ---- staff pages (guard already ensured login)
         _tl.counts = self.counts(c, own)
-        if path.startswith("/platform") and who != "platform": raise Bad("للمنصة فقط.", 403, "forbidden", path)
+        if path.startswith("/platform") and who != "platform": raise Bad("غير موجود.", 404, "idor_attempt", "platform GET " + path)
+        if path == "/platform/temppw": return self.g_temppw(c, q)
         route = {"/admin": self.g_dash, "/admin/bookings": self.g_bookings, "/admin/queue": self.g_queue, "/admin/booking": self.g_booking, "/admin/settings": self.g_settings,
                  "/platform": self.g_settle, "/platform/refunds": self.g_refunds, "/platform/owners": self.g_owners, "/platform/audit": self.g_audit}.get(path)
         if not route: raise Bad("غير موجود.", 404)
@@ -349,13 +391,34 @@ class H(BaseHTTPRequestHandler):
         if own is None: d["/platform/refunds"] = c.execute("select count(*) from refunds where status='pending'").fetchone()[0]
         return d
 
-    def loginform(self, msg=""):
-        return '<div class="card auth-card"><div class="auth-head"><h2>دخول الإدارة</h2><p class="muted">سجّل دخولك للوصول إلى لوحة التحكم وإدارة الحجوزات.</p></div>%s%s</div>' % (alert(E(msg), "bad") if msg else "", form("/login", fld("اسم المستخدم", '<input name="username" required autofocus autocomplete="username" dir="ltr" maxlength="64">') + fld("كلمة السر", '<input type="password" name="password" required autocomplete="current-password" maxlength="200">') + '<button class="btn btn-block">دخول</button>'))
+    def loginform(self, msg="", note=""):
+        return ('<div class="card auth-card"><div class="auth-head"><h2>تسجيل الدخول</h2>'
+                '<p class="muted">دخول أدمن المنصة وأصحاب الملاعب من نفس الصفحة. هنوديك للوحتك على حسب حسابك.</p></div>'
+                '%s%s%s'
+                '<p class="auth-foot"><a href="/">رجوع للصفحة الرئيسية</a></p></div>') % (
+            alert(E(note), "info") if note else "", alert(E(msg), "bad") if msg else "",
+            form("/login", fld("اسم المستخدم", '<input name="username" required autofocus autocomplete="username" dir="ltr" maxlength="64" placeholder="username">', "اللي أدمن المنصة عمله لك، بالإنجليزي.") +
+                 fld("كلمة السر", '<input type="password" name="password" required autocomplete="current-password" maxlength="200">',
+                     "لو نسيتها، كلّم أدمن المنصة عشان يعملك كلمة مؤقتة جديدة.") +
+                 '<button class="btn btn-block">تسجيل الدخول</button>'))
     def setupform(self, msg=""):
         code = fld("كود الإعداد", '<input name="code" required dir="ltr" autocomplete="off">', "مطلوب لأن السيرفر مضبوط بكود إعداد.") if SETUP_CODE else ""
-        return '<div class="card auth-card"><div class="auth-head"><h2>الإعداد الأول</h2><p class="muted">اعمل حساب أدمن المنصة. الصفحة دي بتشتغل مرة واحدة بس، وكلمة السر بتتخزن مشفّرة.</p></div>%s%s</div>' % (alert(E(msg), "bad") if msg else "", form("/setup", code + fld("اسم المستخدم", '<input name="username" required dir="ltr" maxlength="30" autocomplete="username">', "3 إلى 30 حرف إنجليزي أو أرقام") + fld("كلمة السر", '<input type="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password">', "8 حروف على الأقل") + fld("تأكيد كلمة السر", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">') + '<button class="btn btn-block">إنشاء الحساب</button>'))
-    def pwform(self, forced=False, msg=""):
-        return '<div class="card"><h2>تغيير كلمة السر</h2>%s%s%s</div>' % (alert("لازم تغيّر كلمة السر المؤقتة قبل ما تكمل.", "warn") if forced else "", alert(E(msg), "bad") if msg else "", form("/account/password", fld("كلمة السر الحالية", '<input type="password" name="current" required autocomplete="current-password" maxlength="200">') + fld("كلمة السر الجديدة", '<input type="password" name="new" required minlength="8" maxlength="128" autocomplete="new-password">', "8 حروف على الأقل") + fld("تأكيد كلمة السر الجديدة", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">') + '<button class="btn">تغيير كلمة السر</button>'))
+        return '<div class="card auth-card"><div class="auth-head"><h2>الإعداد الأول</h2><p class="muted">اعمل حساب أدمن المنصة. الصفحة دي بتشتغل مرة واحدة بس، وكلمة السر بتتخزن مشفّرة.</p></div>%s%s</div>' % (alert(E(msg), "bad") if msg else "", form("/setup", code + fld("اسم المستخدم", '<input name="username" required dir="ltr" maxlength="30" autocomplete="username">', "3 إلى 30 حرف إنجليزي أو أرقام") + fld("كلمة السر", '<input type="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password">', "8 حروف على الأقل، و4 حروف مختلفة على الأقل، ومش زي اسم المستخدم.") + fld("تأكيد كلمة السر", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">') + '<button class="btn btn-block">إنشاء الحساب</button>'))
+    def pwform(self, forced=False, msg="", ok=False, solo=False):
+        head = '<h2>تغيير كلمة السر</h2>' + ''.join((
+            alert("لازم تغيّر كلمة السر المؤقتة قبل ما تكمل.", "warn") if forced else "",
+            alert("الكلمة اللي معاك مؤقتة واتسلّمت لك في رسالة، عشان كده لازم تستبدلها بكلمة سر خاصة بيك.", "info") if forced else "",
+            alert("تم تغيير كلمة السر، وإنت لسه داخل على حسابك.", "ok") if ok else "",
+            alert("إنت الحساب الوحيد للمنصة. لو نسيت الكلمة دي مفيش استرجاع تلقائي ومحدش هيعرف يعمل كلمة جديدة غيرك، فاحفظها في مكان آمن.", "warn") if solo else "",
+            alert(E(msg), "bad") if msg else ""))
+        return '<div class="card">' + head + form("/account/password",
+            fld("كلمة السر المؤقتة الحالية" if forced else "كلمة السر الحالية", '<input type="password" name="current" required autocomplete="current-password" maxlength="200">',
+                "اللي جاتلك من أدمن المنصة." if forced else "") +
+            fld("كلمة السر الجديدة", '<input type="password" name="new" required minlength="8" maxlength="128" autocomplete="new-password">',
+                "8 حروف على الأقل، و4 حروف مختلفة على الأقل، ومش زي اسم المستخدم.") +
+            fld("تأكيد كلمة السر الجديدة", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">',
+                "اكتبها تاني بنفس الشكل.") +
+            '<button class="btn">%s</button>' % ("حفظ الكلمة والبدء" if forced else "حفظ كلمة السر الجديدة")) + '</div>'
 
     # ---------------------------------------------------------------- dashboard
     def agg(self, c, own, d1, d2):
@@ -485,7 +548,15 @@ class H(BaseHTTPRequestHandler):
     # ---------------------------------------------------------------- settings / owners
     def g_settings(self, c, s, q, own, today):
         pl = own is None; ps = c.execute("select p.*,o.name oname from pitches p join owners o on o.id=p.owner_id" + ("" if pl else " where p.owner_id=?") + " order by p.id", () if pl else (own,)).fetchall()
-        ow = c.execute("select * from owners order by id").fetchall(); out = alert("تم الحفظ.", "ok") if q.get("saved") else ""
+        ow = c.execute("select * from owners order by id").fetchall(); out = ""; first = (not pl) and not ps
+        if q.get("saved"):
+            out += alert("تم حفظ الملعب. ظاهر دلوقتي على الصفحة الرئيسية.", "ok") if q.get("new", "").isdigit() else alert("تم الحفظ.", "ok")
+            if q.get("new", "").isdigit():
+                out += ('<div class="card flat"><div class="row"><b>شوفه بنفسك</b><a class="btn btn-sm" href="/#pitches">الصفحة الرئيسية</a></div>'
+                        '<p class="muted small">الملعب ظاهر للعملاء في قسم «ملاعبنا» على الصفحة الرئيسية، والحجز بقى مفتوح على مواعيده.</p></div>')
+        if first:
+            out += ('<div class="card"><h2>أضف ملعبك</h2><p class="muted">دي أول خطوة. اكتب اسم الملعب وحجمه وسعره ومواعيده، وبعد ما تحفظ هيظهر على الصفحة الرئيسية والعملاء يقدروا يحجزوا. تقدر تعدّل أي حاجة بعدين من نفس الصفحة.</p>'
+                    '<ol class="mini-steps"><li class="on">أضف ملعبك</li><li>الأسعار والمواعيد</li><li>استقبل الحجوزات</li></ol></div>')
         if pl:
             def num(n, lo, hi, v, extra=""): return '<input type="number" name="%s" value="%s" min="%d" max="%d" required %s>' % (n, v, lo, hi, extra)
             out += '<div class="card"><h3>إعدادات المنصة</h3>' + form("/admin/hours",
@@ -511,8 +582,8 @@ class H(BaseHTTPRequestHandler):
         else:
             sel = fld("المالك", '<select name="owner_id">%s</select>' % "".join('<option value="%d">%s</option>' % (o['id'], E(o['name'])) for o in ow)) if pl else ""
             hrs_new = fld("بيفتح من", '<select name="open_h">%s</select>' % hour_opts(s['open_h'], 0, 23)) + fld("بيقفل عند", '<select name="close_h">%s</select>' % hour_opts(s['close_h'], 1, 27)) + fld("مدة الحجز (دقيقة)", '<select name="slot_min">%s</select>' % "".join('<option %s>%d</option>' % ('selected' if v == s['slot_min'] else '', v) for v in (30, 60, 90, 120)))
-            add = '<div class="card"><h3>إضافة ملعب</h3>%s</div>' % form("/admin/pitch", '<div class="pform">%s%s%s%s%s%s</div><input type="hidden" name="active" value="on"><button class="btn">إضافة الملعب</button>' % (sel, fld("الاسم", '<input name="name" maxlength="40" required>'), fld("الحجم", '<input name="size" maxlength="20" placeholder="خماسي / سباعي">'), fld("السعر العادي (ج)", '<input type="number" name="price" min="1" max="100000" required>'), fld("سعر المساء (ج)", '<input type="number" name="evening_price" min="0" max="100000">'), hrs_new))
-        out += '<div class="card"><h3>الملاعب</h3>%s</div>%s' % (forms, add)
+            add = '<div class="card"><h3>%s</h3>%s</div>' % ("أضف ملعبك" if first else "إضافة ملعب", form("/admin/pitch", '<div class="pform">%s%s%s%s%s%s</div><input type="hidden" name="active" value="on"><button class="btn">%s</button>' % (sel, fld("الاسم", '<input name="name" maxlength="40" required>'), fld("الحجم", '<input name="size" maxlength="20" placeholder="خماسي / سباعي">'), fld("السعر العادي (ج)", '<input type="number" name="price" min="1" max="100000" required>'), fld("سعر المساء (ج)", '<input type="number" name="evening_price" min="0" max="100000">'), hrs_new, "أضف الملعب" if first else "إضافة الملعب")))
+        out += add if first else '<div class="card"><h3>الملاعب</h3>%s</div>%s' % (forms, add)
         return self.out(shell("الإعدادات" if pl else "ملاعبي وأسعارها", out, "/admin/settings"))
 
     def g_owners(self, c, s, q, own, today):
@@ -524,7 +595,12 @@ class H(BaseHTTPRequestHandler):
             trs.append("<tr><td><b>%s</b></td><td>%d</td><td>%s</td><td>%s</td></tr>" % (E(o['name']), np_, acc, act))
         t = tbl(["المالك", "الملاعب", "حساب الدخول", ""], trs, empty("users", "لسه مفيش مالكين", "أضف مالك الملعب من النموذج تحت. هيتعمل له حساب بكلمة مؤقتة تظهر مرة واحدة."))
         add = form("/platform/owner", '<div class="pform">%s%s</div><button class="btn">إضافة وإنشاء كلمة مؤقتة</button>' % (fld("اسم المالك", '<input name="name" required maxlength="50">'), fld("اسم المستخدم (إنجليزي)", '<input name="username" required pattern="[A-Za-z0-9._-]{3,30}" maxlength="30" dir="ltr">', "3 إلى 30 حرف إنجليزي أو أرقام")))
-        return self.out(shell("المالكون", '<div class="card">%s</div><div class="card"><h3>مالك جديد</h3>%s</div>' % (t, add), "/platform/owners"))
+        me = ('<div class="card"><h3>حسابك على المنصة</h3><p>اسم المستخدم: <b class="ltr">%s</b></p>%s'
+              '<p class="muted small">كلمة سرك بتتغير من صفحة حسابك. حساب المنصة منفصل عن حسابات الملاك، ومفيش أي صفحة بتمسح حساب أو بتقفله.</p>'
+              '<a class="btn btn-ghost btn-sm" href="/account/password">تغيير كلمة السر</a></div>') % (
+            E(self.user['username']),
+            alert("إنت الحساب الوحيد للمنصة. لو نسيت الكلمة دي مفيش طريق تلقائي لاسترجاعها، فاحفظها في مكان آمن.", "warn") if c.execute("select count(*) from users where role='platform'").fetchone()[0] == 1 else "")
+        return self.out(shell("المالكون", me + '<div class="card">%s</div><div class="card"><h3>مالك جديد</h3>%s</div>' % (t, add), "/platform/owners"))
 
     # ---------------------------------------------------------------- refunds / settlement / audit
     def g_refunds(self, c, s, q, own, today):
@@ -569,13 +645,13 @@ class H(BaseHTTPRequestHandler):
         if path == "/logout":
             if self.user: c.execute("update users set pw_ver=pw_ver+1 where id=?", (self.user['id'],))  # kills this session server-side
             self.cookies_out.append("s=; Max-Age=0" + cookie_attrs())
-            return self.out(b"", 303, "/login")
+            return self.out(b"", 303, "/login?out=1")
         if path == "/hold": return self.p_hold(c, s, f, ip)
         if path == "/pay/submit": return self.p_submit(c, s, f, ip)
         if path == "/cancel/confirm": return self.p_cancel(c, s, f)
         if who is None: return self.out(b"", 303, "/login")
         if path == "/account/password": return self.p_pw(c, f)
-        if path.startswith("/platform") and who != "platform": raise Bad("للمنصة فقط.", 403, "forbidden", path)
+        if path.startswith("/platform") and who != "platform": raise Bad("غير موجود.", 404, "idor_attempt", "platform POST " + path)
         if path in ("/admin/confirm", "/admin/reject"):
             self.need_platform(who); bid = to_int(f.get("id"), 1, 10 ** 9, "الحجز")
             c.execute("begin immediate")
@@ -604,28 +680,45 @@ class H(BaseHTTPRequestHandler):
             oid = to_int(f.get("owner_id"), 1, 10 ** 9, "المالك")
             if not c.execute("select 1 from owners where id=?", (oid,)).fetchone(): raise Bad("غير موجود.", 404, "invalid_input", "owner")
             if c.execute("select 1 from users where owner_id=?", (oid,)).fetchone(): raise Bad("المالك ده عنده حساب بالفعل.", 409)
-            return self.out(self.new_login(c, oid, f.get("username", ""), "تم إنشاء حساب المالك"))
+            return self.out(b"", 303, "/platform/temppw?t=" + self.new_login(c, oid, f.get("username", ""), ip))
         if path == "/platform/resetpw":
             u = c.execute("select * from users where owner_id=?", (to_int(f.get("owner_id"), 1, 10 ** 9, "المالك"),)).fetchone()
             if not u: raise Bad("مفيش حساب للمالك ده.", 404)
             pw = temp_pw(); sl, h = mk_hash(pw)
             c.execute("update users set salt=?,hash=?,must_change=1,pw_ver=pw_ver+1 where id=?", (sl, h, u['id'])); c.execute("delete from attempts where username=?", (u['username'],))
             audit(c, ip, "owner_password_reset", u['username'], _tl.who)
-            return self.out(shell("كلمة سر مؤقتة جديدة", self.tempcard(u['username'], pw), "/platform/owners"))
+            return self.out(b"", 303, "/platform/temppw?t=" + temp_put(u['username'], pw, "أدمن المنصة" if u['role'] == 'platform' else "مالك ملعب"))
         if path == "/platform/refund/done":
             c.execute("update refunds set status='done',done_at=? where id=? and status='pending'", (str(now()), to_int(f.get("id"), 1, 10 ** 9, "الاسترداد"))); return self.out(b"", 303, "/platform/refunds")
         if path == "/platform/settle": return self.p_settle(c, f)
         raise Bad("غير موجود.", 404)
 
-    def tempcard(self, username, pw):
-        return '<div class="card"><p>اسم المستخدم: <b class="ltr">%s</b></p><p>كلمة السر المؤقتة:</p><p><span class="temp">%s</span></p>%s<a class="btn btn-ghost" href="/platform/owners">رجوع</a></div>' % (E(username), E(pw), alert("الكلمة دي بتظهر مرة واحدة بس. اكتبها وابعتها للمالك دلوقتي. هيتطلب منه يغيّرها أول ما يدخل.", "warn"))
-    def new_login(self, c, oid, un, title):
+    def tempcard(self, username, pw, role_label="مالك ملعب"):
+        return ('<div class="card"><h2>كلمة السر المؤقتة</h2>'
+                '<p class="muted">حساب %s. ابعت البيانات دي لصاحبه على واتساب أو أي طريقة خاصة، وبلاش تكتبها في مكان عام.</p>'
+                '<div class="cred"><span class="cred-k">اسم المستخدم</span><span class="cred-v"><span class="temp">%s</span>'
+                '<button type="button" class="btn btn-ghost btn-sm" data-copy="%s">نسخ</button></span></div>'
+                '<div class="cred"><span class="cred-k">كلمة السر المؤقتة</span><span class="cred-v"><span class="temp big">%s</span>'
+                '<button type="button" class="btn btn-sm" data-copy="%s">نسخ</button></span></div>'
+                '%s<p class="muted small">الكلمة دي بتظهر هنا مرة واحدة، وبتتشال من الشاشة بعد 10 دقايق. لو قفلت الصفحة قبل ما تاخدها، اعمل كلمة مؤقتة جديدة من صفحة المالكون، والكلمة القديمة هتتبطل.</p>'
+                '<a class="btn btn-ghost" href="/platform/owners">رجوع للمالكون</a></div>') % (
+            E(role_label), E(username), E(username), E(pw), E(pw),
+            alert("هيتطلب منه يغيّرها أول ما يدخل، ومش هيكمل بيها.", "warn"))
+
+    def g_temppw(self, c, q):
+        tok = (q.get("t") or "").strip()
+        v = TEMP_PW.get(tok) if TOKEN_RE.fullmatch(tok or "") else None
+        if v is None or v[3] < time.time():
+            return self.out(shell("كلمة سر مؤقتة", '<div class="card"><h2>الصفحة دي اتقفلت</h2><p class="muted">كلمة السر المؤقتة بتظهر مرة واحدة وبعد 10 دقايق بتتشال من الشاشة. اعمل كلمة مؤقتة جديدة من صفحة المالكون.</p><a class="btn" href="/platform/owners">المالكون</a></div>', "/platform/owners"), 410)
+        return self.out(shell("كلمة سر مؤقتة", self.tempcard(*v[:3]), "/platform/owners"))
+    def new_login(self, c, oid, un, ip=""):
         un = (un or "").strip().lower()
         if not USER_RE.fullmatch(un): raise Bad("اسم المستخدم 3 إلى 30 حرف إنجليزي/أرقام.", 400, "invalid_input", "username")
         pw = temp_pw(); sl, h = mk_hash(pw)
         try: c.execute("insert into users(username,role,owner_id,salt,hash,must_change,created) values(?,'owner',?,?,?,1,?)", (un, oid, sl, h, str(now())))
         except sqlite3.IntegrityError: raise Bad("اسم المستخدم مستخدم قبل كده.", 409)
-        return shell(title, self.tempcard(un, pw), "/platform/owners")
+        audit(c, ip, "owner_account_created", un, _tl.who)
+        return temp_put(un, pw, "مالك ملعب")
 
     def p_login(self, c, f, ip):
         if not rate_ok("login:" + ip, 20, 600): raise Bad("محاولات دخول كتير من نفس الجهاز. جرّب بعد شوية.", 429, "login_ip_limit")
@@ -638,7 +731,7 @@ class H(BaseHTTPRequestHandler):
         u = c.execute("select * from users where username=?", (un,)).fetchone()
         if check_pw(u, pw):
             c.execute("delete from attempts where username=?", (un,)); self.cookies_out.append(session_cookie(u))
-            return self.out(b"", 303, "/account/password" if u['must_change'] else "/admin")
+            return self.out(b"", 303, self.dest(c, u))
         fails = (a['fails'] if a else 0) + 1; lock = None
         if fails >= MAX_FAILS: lock = str(now() + dt.timedelta(minutes=LOCK_MIN)); fails = 0; audit(c, ip, "account_locked", un)
         c.execute("insert into attempts(username,fails,locked_until,last) values(?,?,?,?) on conflict(username) do update set fails=?,locked_until=?,last=?", (un, fails, lock, str(now()), fails, lock, str(now())))
@@ -659,10 +752,10 @@ class H(BaseHTTPRequestHandler):
         return self.out(b"", 303, "/admin")
 
     def p_pw(self, c, f):
-        u = self.user; forced = bool(u['must_change']); un = u['username']
+        u = self.user; forced = bool(u['must_change']); un = u['username']; solo = self.only_platform_admin(c)
         a = c.execute("select * from attempts where username=?", (un,)).fetchone()
-        if a and a['locked_until'] and a['locked_until'] > str(now()): return self.out(public(self.pwform(True, "محاولات غلط كتير. جرّب بعد 10 دقايق."), "كلمة السر", "auth"), 429)
-        def show(msg, code=400): return self.out(public(self.pwform(True, msg), "كلمة السر", "auth") if forced else shell("حسابي", self.pwform(False, msg), ""), code)
+        if a and a['locked_until'] and a['locked_until'] > str(now()): return self.out(public(self.pwform(True, "محاولات غلط كتير. جرّب بعد 10 دقايق.", solo=solo), "كلمة السر", "auth"), 429)
+        def show(msg, code=400): return self.out(public(self.pwform(True, msg, solo=solo), "كلمة السر", "auth") if forced else shell("حسابي", self.pwform(False, msg, solo=solo), ""), code)
         if not check_pw(u, f.get("current", "")[:200]):
             fails = (a['fails'] if a else 0) + 1; lock = None
             if fails >= MAX_FAILS: lock = str(now() + dt.timedelta(minutes=LOCK_MIN)); fails = 0
@@ -673,8 +766,10 @@ class H(BaseHTTPRequestHandler):
         pr = pw_problem(new, un)
         if pr or new == f.get("current"): return show(pr or "كلمة السر الجديدة لازم تكون مختلفة عن القديمة.")
         sl, h = mk_hash(new); c.execute("update users set salt=?,hash=?,must_change=0,pw_ver=pw_ver+1 where id=?", (sl, h, u['id'])); c.execute("delete from attempts where username=?", (un,))
-        self.cookies_out.append(session_cookie(c.execute("select * from users where id=?", (u['id'],)).fetchone()))
-        return self.out(b"", 303, "/admin")
+        fresh = c.execute("select * from users where id=?", (u['id'],)).fetchone()
+        self.cookies_out.append(session_cookie(fresh))
+        audit(c, self.ip(), "first_login_password_change" if forced else "password_changed", un, _tl.who)
+        return self.out(b"", 303, self.dest(c, fresh) if forced else "/account/password?changed=1")
 
     def p_hold(self, c, s, f, ip):
         if not rate_ok("hold:" + ip, 8, 600): raise Bad("طلبات حجز كتير. استنى شوية وحاول تاني.", 429, "hold_rate_limit")
@@ -767,6 +862,7 @@ class H(BaseHTTPRequestHandler):
         if sv and sv not in ("30", "60", "90", "120"): raise Bad("مدة الحجز غير صحيحة.", 400, "invalid_input", "slot_min")
         smv = int(sv) if sv else None
         if active and price_ <= 0: raise Bad("لازم تحدد سعر للملعب اللي بيعمل.", 400, "invalid_input", "price")
+        new_id = None
         if f.get("id"):
             pid = to_int(f["id"], 1, 10 ** 9, "الملعب"); p = c.execute("select * from pitches where id=?", (pid,)).fetchone()
             if not p or (own and p['owner_id'] != own): raise Bad("غير موجود.", 404, "idor_attempt", "pitch %d" % pid)
@@ -778,8 +874,8 @@ class H(BaseHTTPRequestHandler):
             if not c.execute("select 1 from owners where id=?", (oid,)).fetchone(): raise Bad("المالك غير موجود.", 404, "invalid_input", "owner")
             if oh is None: oh, ch = s['open_h'], s['close_h']
             smv = smv or s['slot_min']; check_hours(oh, ch, smv)
-            c.execute("insert into pitches(name,size,price,evening_price,active,owner_id,fee_override,open_h,close_h,slot_min) values(?,?,?,?,?,?,?,?,?,?)", (name, size, price_, ev, active, oid, fo, oh, ch, smv))
-        return self.out(b"", 303, "/admin/settings?saved=1")
+            new_id = c.execute("insert into pitches(name,size,price,evening_price,active,owner_id,fee_override,open_h,close_h,slot_min) values(?,?,?,?,?,?,?,?,?,?)", (name, size, price_, ev, active, oid, fo, oh, ch, smv)).lastrowid
+        return self.out(b"", 303, "/admin/settings?saved=1" + ("&new=%d" % new_id if new_id else ""))
 
     def p_owner(self, c, f, ip):
         nm = safe_text(f.get("name", ""), 50, 2)
@@ -789,9 +885,9 @@ class H(BaseHTTPRequestHandler):
         c.execute("begin immediate")
         if c.execute("select 1 from users where username=?", (un,)).fetchone(): c.execute("rollback"); raise Bad("اسم المستخدم مستخدم قبل كده.", 409)
         oid = c.execute("insert into owners(name) values(?)", (nm,)).lastrowid
-        try: page = self.new_login(c, oid, un, "تم إنشاء حساب المالك")
+        try: tok = self.new_login(c, oid, un, ip)
         except Bad: c.execute("rollback"); raise
-        c.execute("commit"); return self.out(page)
+        c.execute("commit"); return self.out(b"", 303, "/platform/temppw?t=" + tok)
 
     def p_settle(self, c, f):
         oid = to_int(f.get("owner_id"), 1, 10 ** 9, "المالك"); day = str(to_day(f.get("day", "")))

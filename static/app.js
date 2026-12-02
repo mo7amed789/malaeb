@@ -90,6 +90,11 @@
     }
   });
 
+  /* Back from the browser cache must never show a dashboard after logout. */
+  window.addEventListener("pageshow", function (e) {
+    if (e.persisted && document.body.classList.contains("app")) window.location.reload();
+  });
+
   syncInert();
   body.classList.toggle("scrolled", window.scrollY > 8);
 })();
