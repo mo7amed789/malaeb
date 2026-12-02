@@ -6,7 +6,8 @@ from core import *
 from core import _tl
 
 STATIC = {"app.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8", "FONT-LICENSE.txt": "text/plain; charset=utf-8",
-          "NotoSansArabic-Regular.woff": "font/woff", "NotoSansArabic-SemiBold.woff": "font/woff", "NotoSansArabic-Bold.woff": "font/woff"}
+          "NotoSansArabic-Regular.woff": "font/woff", "NotoSansArabic-SemiBold.woff": "font/woff", "NotoSansArabic-Bold.woff": "font/woff",
+          "hero.jpg": "image/jpeg", "pitch-1.jpg": "image/jpeg", "pitch-2.jpg": "image/jpeg"}
 FIELDS = {"/login": {"username", "password"}, "/setup": {"username", "password", "confirm", "code"}, "/logout": set(),
           "/account/password": {"current", "new", "confirm"}, "/hold": {"pitch", "day", "start", "name", "phone"},
           "/pay/submit": {"t", "transfer_ref", "note"}, "/cancel/confirm": {"t"}, "/admin/confirm": {"id"}, "/admin/reject": {"id", "reason"},
@@ -30,31 +31,130 @@ def bk_by_token(c, t):
     return c.execute("select b.*,p.name pn from bookings b join pitches p on p.id=b.pitch_id where b.token=?", (t,)).fetchone()
 
 
+BALL = ('<svg class="ball" viewBox="0 0 24 24" aria-hidden="true">'
+        '<circle cx="12" cy="12" r="10.4" stroke="currentColor" stroke-width=".9" fill="none"/>'
+        '<path d="M12 6.6l3.9 2.9-1.5 4.6H9.6L8.1 9.5z" fill="currentColor" fill-opacity=".9"/>'
+        '<path d="M12 1.6v5M4.4 5.9l3.7 3.6M1.9 13.6l4.7-1.1M6.9 20.9l1.9-4.6M17.1 20.9l-1.9-4.6M22.1 13.6l-4.7-1.1M19.6 5.9l-3.7 3.6" '
+        'stroke="currentColor" stroke-width=".9" stroke-linecap="round" opacity=".55" fill="none"/></svg>')
+
+
+def home_page(c, s, d, pick, g, today):
+    ps = c.execute("select p.*,o.name oname from pitches p join owners o on o.id=p.owner_id "
+                   "where p.active=1 and p.price>0 order by p.id").fetchall()
+    m0 = s['open_h'] * 60
+    opts = "".join('<option value="%d"%s>%s</option>' % (m, ' selected' if pick == m else '', hm(m))
+                   for m in range(m0, s['close_h'] * 60, s['slot_min']))
+    feats = ""
+    for icon, lab, sub in (("bolt", "حجز فوري", "من غير مكالمات"), ("wallet", "دفع عبر InstaPay", "تحويل مباشر وآمن"),
+                           ("check", "تأكيد بعد التحويل", "بنراجع ونأكد بسرعة"),
+                           ("refund", "استرداد كامل", "قبل الموعد بـ %d ساعة" % s['refund_hours'])):
+        feats += '<li><span class="lx-fic">%s</span><span class="lx-ft"><b>%s</b><small>%s</small></span></li>' % (ic(icon), lab, sub)
+    hero = ('<section class="lx-hero"><img class="lx-bg" src="/static/hero.jpg" alt="" width="1568" height="672" fetchpriority="high">'
+            '<span class="lx-veil"></span><div class="lx-hero-in">'
+            '<span class="lx-kick">حجز الملاعب أونلاين</span>'
+            '<h1>احجز ملعبك بسهولة<br><em>وعيش متعة كرة القدم</em></h1>'
+            '<p class="lx-lead">ملاعب مميزة · حجز سريع · أسعار مناسبة</p>'
+            '<form class="lx-search" method="get" action="/#slots" role="search" aria-label="ابحث عن موعد متاح">'
+            '<div class="lx-f"><span class="lx-l">اختار التاريخ</span><input type="date" name="day" value="%s" min="%s" max="%s" lang="en-GB" required></div>'
+            '<div class="lx-f"><span class="lx-l">اختار الوقت</span><select name="time"><option value="">كل المواعيد</option>%s</select></div>'
+            '<button class="lx-go">%s<span>ابحث</span></button></form>'
+            '<ul class="lx-feats">%s</ul></div></section>') % (
+        d, today, today + dt.timedelta(BOOK_AHEAD_DAYS), opts, ic("search"), feats)
+
+    cards = ""
+    nowdt = now()
+    for i, p in enumerate(ps):
+        lo = int(price(p, s, m0))
+        if s['evening_from'] < s['close_h']: lo = min(lo, int(price(p, s, s['evening_from'] * 60)))
+        m = m0; free_n = 0
+        while m + s['slot_min'] <= s['close_h'] * 60:
+            busy = c.execute("select 1 from bookings where pitch_id=? and day=? and status in('held','awaiting','confirmed') "
+                             "and start_min<? and end_min>?", (p['id'], str(d), m + s['slot_min'], m)).fetchone()
+            if not busy and dt.datetime.combine(d, dt.time()) + dt.timedelta(minutes=m) > nowdt: free_n += 1
+            m += s['slot_min']
+        daylab = "النهارده" if d == today else dname(d)
+        av = ("<b>%d</b> موعد متاح %s" % (free_n, daylab)) if free_n else "مفيش مواعيد فاضلة %s" % daylab
+        cards += ('<article class="lx-card"><a class="lx-card-img" href="#slots" aria-hidden="true" tabindex="-1">'
+                  '<img src="/static/pitch-%d.jpg" alt="" loading="lazy" width="1248" height="832"></a>'
+                  '<div class="lx-card-b"><div class="lx-card-t"><h3>%s</h3><span class="lx-card-size">%s</span></div>'
+                  '<p class="lx-card-o">%s</p><p class="lx-card-h">المواعيد: من %s إلى %s</p>'
+                  '<p class="lx-card-free">%s</p><div class="lx-card-f">'
+                  '<span class="lx-price">من <b>%d</b> ج<small> / ساعة</small></span>'
+                  '<a class="lx-btn" href="#slots">احجز الآن</a></div></div></article>') % (
+            (i % 2) + 1, E(p['name']), E(p['size']), E(p['oname']), hm(m0), hm(s['close_h'] * 60), av, lo)
+    pitches = ('' if not cards else '<section class="lx-sec" id="pitches"><div class="lx-sh">'
+               '<span class="lx-eyebrow">ملاعبنا</span><h2>اختار ملعبك</h2>'
+               '<p class="lx-sec-p">ملاعب معتمدة بأسعار واضحة — كل الأسعار لساعة كاملة.</p></div>'
+               '<div class="lx-grid%s">%s</div></section>') % (' one' if len(ps) == 1 else '', cards)
+
+    if pick is not None:
+        note = (                '<div class="lx-sres">نتايج البحث: <b>%s</b> %s · الساعة <b>%s</b>'
+                '<a href="/?day=%s">مسح الفلتر</a></div>') % (dname(d), dl(d), hm(pick), d)
+    else:
+        note = '<p class="lx-sec-p">اختار الموعد اللي يناسبك — الموعد بيتحجز لك طول ما إنت بتدفع.</p>'
+    slots = ('<section class="lx-sec" id="slots"><div class="lx-sh"><span class="lx-eyebrow">المواعيد</span>'
+             '<h2>اختار يومك وموعدك</h2>%s</div>') % note
+    slots += daynav(str(d), "/", today, today + dt.timedelta(BOOK_AHEAD_DAYS))
+    if g is None:
+        slots += '<div class="card">%s</div>' % empty("pitch", "لا توجد ملاعب متاحة للحجز دلوقتي", "جرّب تاني بعد شوية.")
+    else:
+        slots += g + '<p class="muted small">الموعد «قيد الدفع» ممكن يفضى لو العميل مادفعش خلال %d دقيقة.</p>' % s['hold_min']
+    slots += '</section>'
+
+    ip = s['instapay_handle']
+    pay_a = ("حوّل على <b>%s</b> عبر InstaPay وبعدها ابعت رقم العملية من صفحة الدفع." % E(ip)) if ip else "الدفع عبر InstaPay — كلّم صاحب الملعب وهو هيبعتلك بيانات التحويل."
+    faq = ""
+    for qq, aa in (("إزاي أحجز؟", "اختار اليوم والموعد من الجدول، اكتب اسمك ورقم موبايلك، وحوّل المبلغ. الموعد بيتحجز لك %d دقيقة لحد ما تبعت مرجع التحويل." % s['hold_min']),
+                   ("إزاي أدفع؟", pay_a),
+                   ("إمتى أقدر ألغي وأسترد فلوسي؟", "الإلغاء قبل الموعد بـ %d ساعة على الأقل بيرجّع المبلغ كامل. بعد كده تقدر تلغي بس من غير استرداد." % s['refund_hours']),
+                   ("الحجز بيتأكد إمتى؟", "أول ما نراجع التحويل، الحجز بيتحوّل من «بانتظار التأكيد» لـ«مؤكد»، وتقدر تتابعه من رابط الحجز اللي بيظهرلك بعد الدفع.")):
+        faq += '<details><summary>%s</summary><p>%s</p></details>' % (qq, aa)
+    faq = ('<section class="lx-sec" id="faq"><div class="lx-sh"><span class="lx-eyebrow">الأسئلة الشائعة</span>'
+           '<h2>كل اللي محتاج تعرفه</h2></div><div class="lx-faq">%s</div></section>') % faq
+    promo = ('<section class="lx-promo"><div class="lx-promo-in"><div class="lx-promo-txt">'
+             '<span class="lx-eyebrow on-dark">جاهز للماتش؟</span><h2>احجز الآن واستمتع</h2>'
+             '<p>موعدك في ثواني — كل التفاصيل على الموبايل.</p>'
+             '<a class="lx-btn lx-btn-w" href="#slots">احجز موعدك</a></div>'
+             '<div class="lx-promo-art">%s</div></div></section>') % BALL
+    return hero + pitches + slots + faq + promo
+
+
 def book_form(c, s, p, d, a, errs=(), name="", phone=""):
     e = "".join(alert(E(x), "bad") for x in errs)
-    return ('<div class="card"><h2>حجز %s</h2><p class="muted">%s</p><dl class="kv"><dt>التاريخ</dt><dd>%s (%s)</dd><dt>الوقت</dt><dd>من %s إلى %s</dd><dt>السعر</dt><dd>%s جنيه</dd></dl><hr>%s%s'
+    price_text = E(price(p, s, a))
+    return ('<div class="card book-card"><ol class="mini-steps"><li class="on">الموعد</li><li>التحويل</li><li>إرسال المرجع</li><li>التأكيد</li></ol>'
+            '<div class="book-head"><span class="p-ic">%s</span><div class="p-meta"><h2>حجز %s</h2><span class="p-sub">%s</span></div></div>%s'
+            '<dl class="kv"><dt>اليوم</dt><dd>%s</dd><dt>المواعيد</dt><dd>من %s إلى %s</dd></dl>'
+            '<div class="price-panel"><span>سعر الحجز</span><strong>%s <small>ج</small></strong></div>%s'
             '<p class="muted small">الموعد هيتحجز لك مؤقتاً %d دقيقة لحد ما تدفع.</p></div>') % (
-        E(p['name']), E(p['size']), dl(d), dname(d), hm(a), hm(a + s['slot_min']), price(p, s, a), e,
+        ic("pitch"), E(p['name']), E(p['size']), e, dl(d), hm(a), hm(a + s['slot_min']), price_text,
         form("/hold", '<input type="hidden" name="pitch" value="%d"><input type="hidden" name="day" value="%s"><input type="hidden" name="start" value="%d">' % (p['id'], d, a)
              + fld("الاسم", '<input name="name" value="%s" maxlength="50" required autocomplete="name">' % E(name))
              + fld("رقم الموبايل", '<input name="phone" value="%s" maxlength="20" inputmode="tel" dir="ltr" placeholder="01XXXXXXXXX" required autocomplete="tel">' % E(phone), "رقم مصري: 010 / 011 / 012 / 015")
-             + '<button class="btn btn-block">متابعة للدفع</button>'), s['hold_min'])
+             + '<button class="btn btn-block">متابعة للدفع</button>'),
+        s['hold_min'],
+    )
 
 
-def pay_page(c, s, b, err=""):
+def pay_page(c, s, b, err="", base=""):
     pn = E(b['pn']); head = '<dl class="kv"><dt>الملعب</dt><dd>%s</dd><dt>الموعد</dt><dd>%s · من %s إلى %s</dd><dt>المبلغ</dt><dd>%s جنيه</dd><dt>مرجع الحجز</dt><dd>%s</dd></dl>' % (pn, dl(b['day']), hm(b['start_min']), hm(b['end_min']), eg(b['paid_total']), ref(b['pay_ref']))
+    if base:
+        link = base + "/pay?t=" + b['token']
+        head += ('<div class="save-link"><span>احفظ رابط الحجز للرجوع إليه أو للإلغاء</span><div class="row">'
+                 '<a class="save-url ltr" href="%s">%s</a><button type="button" class="btn btn-ghost btn-sm" data-copy="%s">نسخ الرابط</button></div></div>') % (
+            E(link), E(link), E(link))
     st = b['status']
     if st == 'confirmed':
-        return '<div class="card"><h2>تم تأكيد الحجز</h2>%s%s<hr><div class="row"><a class="btn btn-ghost" href="/?day=%s">رجوع</a><a class="btn btn-danger" href="/cancel?t=%s">إلغاء الحجز</a></div></div>' % (alert("حجزك مؤكد. احتفظ بالرابط ده لو احتجت تلغي.", "ok"), head, b['day'], E(b['token']))
+        return '<div class="card"><ol class="mini-steps"><li class="done">الموعد</li><li class="done">التحويل</li><li class="done">إرسال المرجع</li><li class="done">التأكيد</li></ol><div class="card-h"><h2>تم تأكيد الحجز</h2><span class="badge b-ok">مؤكد</span></div>%s%s<hr><div class="row"><a class="btn btn-ghost" href="/?day=%s">رجوع لصفحة الحجز</a><a class="btn btn-danger" href="/cancel?t=%s">إلغاء الحجز</a></div></div>' % (alert("حجزك مؤكد. احتفظ بالرابط ده لو احتجت تلغي.", "ok"), head, b['day'], E(b['token']))
     if st == 'awaiting':
-        return '<div class="card"><h2>بانتظار تأكيد التحويل</h2>%s%s<p class="muted">استلمنا مرجع التحويل <b class="ltr">%s</b>. الموعد محجوز لك لحد ما يتم التأكيد.</p></div>' % (alert("بنراجع التحويل وهيتأكد حجزك قريب.", "info"), head, E(b['transfer_ref']))
+        return '<div class="card"><ol class="mini-steps"><li class="done">الموعد</li><li class="done">التحويل</li><li class="done">إرسال المرجع</li><li class="on">التأكيد</li></ol><div class="card-h"><h2>بانتظار تأكيد التحويل</h2><span class="badge b-info">معلّق</span></div>%s<p class="muted">استلمنا مرجع التحويل <b class="ltr">%s</b>. الموعد محجوز لك لحد ما يتم التأكيد.</p></div>' % (head, E(b['transfer_ref']))
     if st != 'held':
         msg = {'expired': 'انتهت مهلة الدفع والموعد رجع متاح.', 'rejected': 'لم يتم تأكيد استلام التحويل (السبب: %s). الموعد رجع متاح. لو دفعت فعلاً كلّم صاحب الخدمة.' % E(b['reject_reason'] or '-')}.get(st, 'الحجز غير فعّال.')
-        return '<div class="card"><h2>لم يتم الحجز</h2>%s%s<a class="btn" href="/?day=%s">احجز موعد تاني</a></div>' % (alert(msg, "bad"), head, b['day'])
+        return '<div class="card"><div class="card-h"><h2>لم يتم الحجز</h2><span class="badge b-bad">غير فعّال</span></div>%s%s<a class="btn" href="/?day=%s">احجز موعد تاني</a></div>' % (alert(msg, "bad"), head, b['day'])
     left = max(int((dt.datetime.fromisoformat(b['held_until']) - now()).total_seconds()), 0); h = s['instapay_handle']
     hb = ('<div class="copy"><span class="muted">حوّل على InstaPay:</span><span class="big">%s</span><button type="button" class="btn btn-sm" data-copy="%s">نسخ</button></div>' % (E(h), E(h))) if h else alert("لم يتم إدخال عنوان InstaPay بعد. كلّم صاحب الخدمة.", "warn")
     note = ('<p class="muted">%s</p>' % E(s['instapay_note'])) if s['instapay_note'] else ""
-    return ('<div class="card"><h2>الدفع بالتحويل عبر InstaPay</h2>%s%s%s%s<hr>%s<p class="muted small">الموعد محجوز لك %d دقيقة. لو المهلة خلصت قبل ما ترسل المرجع، الموعد بيرجع متاح.</p></div>') % (
+    return ('<div class="card"><ol class="mini-steps"><li class="done">الموعد</li><li class="on">التحويل</li><li>إرسال المرجع</li><li>التأكيد</li></ol><div class="card-h"><h2>الدفع بالتحويل عبر InstaPay</h2><span class="badge b-warn">قيد الدفع</span></div>%s%s%s%s<hr>%s<p class="muted small">الموعد محجوز لك %d دقيقة. لو المهلة خلصت قبل ما ترسل المرجع، الموعد بيرجع متاح.</p></div>') % (
         head, hb, note, alert(E(err), "bad") if err else "",
         form("/pay/submit", '<input type="hidden" name="t" value="%s">' % E(b['token']) + fld("رقم/مرجع عملية التحويل (إجباري)", '<input name="transfer_ref" maxlength="40" dir="ltr" required>', "هتلاقيه في إيصال InstaPay") + fld("ملاحظة (اختياري)", '<input name="note" maxlength="120">') + '<button class="btn btn-block">تم التحويل، أرسل المرجع</button>'), left // 60)
 
@@ -71,6 +171,11 @@ class H(BaseHTTPRequestHandler):
             x = self.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
             if x: return x[:45]
         return self.client_address[0]
+    def link_base(self):
+        host = (self.headers.get("Host") or "").strip()[:120]
+        if not host or any(ch in host for ch in " \t/\\\"'<>"):
+            host = "localhost:%d" % self.server.server_address[1]
+        return ("https" if HTTPS else "http") + "://" + host
     def out(self, body, code=200, loc=None, ctype="text/html; charset=utf-8", cache="no-store"):
         self.send_response(code)
         for ck in self.cookies_out: self.send_header("Set-Cookie", ck)
@@ -177,20 +282,21 @@ class H(BaseHTTPRequestHandler):
             if n not in STATIC: raise Bad("غير موجود.", 404)
             return self.out(open(os.path.join(BASE, "static", n), "rb").read(), 200, None, STATIC[n], "public, max-age=300")
         if path == "/":
-            d = to_day(q["day"]) if "day" in q else today
+            d = to_day(q["day"]) if q.get("day") else today
             d = min(max(d, today), today + dt.timedelta(BOOK_AHEAD_DAYS))
-            g = slots_html(c, str(d), s, None, True)
-            body = '<h1>احجز ملعبك</h1><p class="muted">اختار الميعاد المناسب، وبعدها حوّل المبلغ على InstaPay وابعت مرجع التحويل.</p>'
-            if g is None: body += '<div class="card">%s</div>' % empty("pitch", "لا توجد ملاعب متاحة للحجز دلوقتي", "جرّب تاني بعد شوية.")
-            else: body += daynav(str(d), "/", today, today + dt.timedelta(BOOK_AHEAD_DAYS)) + g + '<p class="muted small">الموعد «قيد الدفع» ممكن يفضى لو العميل مادفعش.</p>'
-            return self.out(public(body))
+            tv = (q.get("time") or "").strip()
+            pick = int(tv) if tv.isdigit() and 0 <= int(tv) < 1440 else None
+            g = slots_html(c, str(d), s, None, True, pick, False)
+            body = home_page(c, s, d, pick, g, today)
+            nav = '<a href="#slots">المواعيد</a><a href="#pitches">ملاعبنا</a><a href="#faq">الأسئلة الشائعة</a>'
+            return self.out(public(body, "احجز ملعبك", "full", "pub-home", nav))
         if path == "/book":
             p, d, a = slot_check(c, s, q.get("pitch"), q.get("day"), q.get("start"))
             return self.out(public(book_form(c, s, p, d, a), "حجز", "narrow"))
         if path in ("/cancel", "/pay"):
             b = bk_by_token(c, q.get("t", ""))
             if b is None: self.miss(c); raise Bad("الرابط غير صحيح.", 404)
-            return self.out(public(cancel_card(c, b, s) if path == "/cancel" else pay_page(c, s, b), "حجزك", "narrow"))
+            return self.out(public(cancel_card(c, b, s) if path == "/cancel" else pay_page(c, s, b, base=self.link_base()), "حجزك", "narrow"))
         if path == "/login":
             if who is not None: return self.out(b"", 303, "/admin")
             if c.execute("select 1 from users where role='platform'").fetchone() is None: return self.out(b"", 303, "/setup")
@@ -222,10 +328,10 @@ class H(BaseHTTPRequestHandler):
         return d
 
     def loginform(self, msg=""):
-        return '<div class="card"><h2>دخول الإدارة</h2>%s%s</div>' % (alert(E(msg), "bad") if msg else "", form("/login", fld("اسم المستخدم", '<input name="username" required autofocus autocomplete="username" dir="ltr" maxlength="64">') + fld("كلمة السر", '<input type="password" name="password" required autocomplete="current-password" maxlength="200">') + '<button class="btn btn-block">دخول</button>'))
+        return '<div class="card auth-card"><div class="auth-head"><h2>دخول الإدارة</h2><p class="muted">سجّل دخولك للوصول إلى لوحة التحكم وإدارة الحجوزات.</p></div>%s%s</div>' % (alert(E(msg), "bad") if msg else "", form("/login", fld("اسم المستخدم", '<input name="username" required autofocus autocomplete="username" dir="ltr" maxlength="64">') + fld("كلمة السر", '<input type="password" name="password" required autocomplete="current-password" maxlength="200">') + '<button class="btn btn-block">دخول</button>'))
     def setupform(self, msg=""):
         code = fld("كود الإعداد", '<input name="code" required dir="ltr" autocomplete="off">', "مطلوب لأن السيرفر مضبوط بكود إعداد.") if SETUP_CODE else ""
-        return '<div class="card"><h2>الإعداد الأول</h2><p class="muted">اعمل حساب أدمن المنصة. الصفحة دي بتشتغل مرة واحدة بس. كلمة السر بتتخزن مشفّرة ومحدش يقدر يشوفها.</p>%s%s</div>' % (alert(E(msg), "bad") if msg else "", form("/setup", code + fld("اسم المستخدم", '<input name="username" required dir="ltr" maxlength="30" autocomplete="username">', "3 إلى 30 حرف إنجليزي أو أرقام") + fld("كلمة السر", '<input type="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password">', "8 حروف على الأقل") + fld("تأكيد كلمة السر", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">') + '<button class="btn btn-block">إنشاء الحساب</button>'))
+        return '<div class="card auth-card"><div class="auth-head"><h2>الإعداد الأول</h2><p class="muted">اعمل حساب أدمن المنصة. الصفحة دي بتشتغل مرة واحدة بس، وكلمة السر بتتخزن مشفّرة.</p></div>%s%s</div>' % (alert(E(msg), "bad") if msg else "", form("/setup", code + fld("اسم المستخدم", '<input name="username" required dir="ltr" maxlength="30" autocomplete="username">', "3 إلى 30 حرف إنجليزي أو أرقام") + fld("كلمة السر", '<input type="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password">', "8 حروف على الأقل") + fld("تأكيد كلمة السر", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">') + '<button class="btn btn-block">إنشاء الحساب</button>'))
     def pwform(self, forced=False, msg=""):
         return '<div class="card"><h2>تغيير كلمة السر</h2>%s%s%s</div>' % (alert("لازم تغيّر كلمة السر المؤقتة قبل ما تكمل.", "warn") if forced else "", alert(E(msg), "bad") if msg else "", form("/account/password", fld("كلمة السر الحالية", '<input type="password" name="current" required autocomplete="current-password" maxlength="200">') + fld("كلمة السر الجديدة", '<input type="password" name="new" required minlength="8" maxlength="128" autocomplete="new-password">', "8 حروف على الأقل") + fld("تأكيد كلمة السر الجديدة", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">') + '<button class="btn">تغيير كلمة السر</button>'))
 
@@ -243,10 +349,10 @@ class H(BaseHTTPRequestHandler):
         occ = c.execute("select count(*) from bookings b join pitches p on p.id=b.pitch_id where b.day=? and b.status in('confirmed','awaiting','held')" + w, (str(today),) + pr).fetchone()[0]
         aw = c.execute("select count(*) n,min(coalesce(b.submitted_at,b.created)) o from bookings b join pitches p on p.id=b.pitch_id where b.status='awaiting'" + w, pr).fetchone()
         stats = '<div class="stats">'
-        stats += stat("حجوزات اليوم المؤكدة", td['n'], "%d بانتظار التأكيد" % aw['n'] if aw['n'] else "لا شيء معلّق")
-        stats += stat("إيراد اليوم" if pl else "حصتك اليوم", money(td['rev'] if pl else td['oc']), ("نصيب المنصة %s ج" % eg(td['pc'])) if pl else "من إجمالي %s ج" % eg(td['rev']))
-        stats += stat("الإشغال اليوم", "%d%%" % (100 * occ // nslots if nslots else 0), "%d من %d موعد" % (occ, nslots))
-        stats += stat("هذا الأسبوع", money(wk['rev'] if pl else wk['oc']), "%d حجز%s" % (wk['n'], (" · نصيب المنصة %s ج" % eg(wk['pc'])) if pl else ""))
+        stats += stat("حجوزات اليوم المؤكدة", td['n'], "%d بانتظار التأكيد" % aw['n'] if aw['n'] else "لا شيء معلّق", "", "calendar")
+        stats += stat("إيراد اليوم" if pl else "حصتك اليوم", money(td['rev'] if pl else td['oc']), ("نصيب المنصة %s ج" % eg(td['pc'])) if pl else "من إجمالي %s ج" % eg(td['rev']), "", "wallet")
+        stats += stat("الإشغال اليوم", "%d%%" % (100 * occ // nslots if nslots else 0), "%d من %d موعد" % (occ, nslots), "", "clock")
+        stats += stat("هذا الأسبوع", money(wk['rev'] if pl else wk['oc']), "%d حجز%s" % (wk['n'], (" · نصيب المنصة %s ج" % eg(wk['pc'])) if pl else ""), "", "trend")
         stats += '</div>'
         # attention
         at = []
@@ -288,7 +394,7 @@ class H(BaseHTTPRequestHandler):
         chart = '<div class="card"><h3>إيراد الأسبوع (جنيه)</h3><svg class="chart" viewBox="0 0 392 156" width="100%%" role="img" aria-label="إيراد الأسبوع">%s</svg></div>' % bars
         # today's schedule
         rows = c.execute("select b.*,p.name pn from bookings b join pitches p on p.id=b.pitch_id where b.day=? and b.status in('confirmed','awaiting')" + w + " order by b.start_min,p.name", (str(today),) + pr).fetchall()
-        sched = tbl(["الوقت", "الملعب", "العميل", "الحالة"], ['<tr><td class="num">%s</td><td>%s</td><td>%s<div class="muted small"><span class="ltr">%s</span></div></td><td>%s</td></tr>' % (hm(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), badge(r['status'])) for r in rows],
+        sched = tbl(["الوقت", "الملعب", "العميل", "الحالة"], ['<tr><td class="num">%s</td><td>%s</td><td>%s<div class="muted small"><a class="ltr" href="tel:%s">%s</a></div></td><td>%s</td></tr>' % (hm(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), E(r['phone']), badge(r['status'])) for r in rows],
                     empty("calendar", "مفيش حجوزات النهارده", "الحجوزات المؤكدة هتظهر هنا."))
         sched = '<div class="card"><div class="card-h"><h3>جدول اليوم</h3><a class="btn btn-ghost btn-sm" href="/admin/bookings">كل الحجوزات</a></div>%s</div>' % sched
         body = onboard + stats + '<div class="cols"><div>%s%s</div><div>%s</div></div>' % (sched, chart, attn)
@@ -300,13 +406,13 @@ class H(BaseHTTPRequestHandler):
         d = to_day(q["day"]) if "day" in q else today; day = str(d); w = " and p.owner_id=?" if own else ""; pr = (day,) + ((own,) if own else ())
         rows = c.execute("select b.*,p.name pn from bookings b join pitches p on p.id=b.pitch_id where b.day=?" + w + " order by b.start_min,p.name", pr).fetchall()
         conf = [r for r in rows if r['status'] == 'confirmed']; pl = own is None
-        stats = '<div class="stats">%s%s%s</div>' % (stat("مؤكد", len(conf)), stat("إجمالي المدفوع", money(sum(r['paid_total'] for r in conf))), stat("نصيب المنصة" if pl else "حصتك", money(sum((r['platform_cut'] if pl else r['owner_cut']) for r in conf))))
+        stats = '<div class="stats">%s%s%s</div>' % (stat("مؤكد", len(conf), "", "", "calendar"), stat("إجمالي المدفوع", money(sum(r['paid_total'] for r in conf)), "", "", "wallet"), stat("نصيب المنصة" if pl else "حصتك", money(sum((r['platform_cut'] if pl else r['owner_cut']) for r in conf)), "", "", "trend"))
         trs = []
         for r in rows:
             sh = (r['platform_cut'] if pl else r['owner_cut']) if r['status'] == 'confirmed' else None
             act = form("/admin/cancel", '<input type="hidden" name="id" value="%d"><input type="hidden" name="day" value="%s"><button class="btn btn-danger btn-sm">إلغاء + استرداد</button>' % (r['id'], day), "إلغاء الحجز واسترداد المبلغ كامل للعميل؟") if r['status'] == 'confirmed' else ""
-            trs.append('<tr><td class="num"><a href="/admin/booking?id=%d">%s</a></td><td>%s</td><td>%s<div class="muted small"><span class="ltr">%s</span></div></td><td class="n">%s</td><td class="n">%s</td><td>%s</td><td>%s</td></tr>' % (
-                r['id'], hm(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), eg(r['paid_total']), eg(sh) if sh is not None else "", badge(r['status']), act))
+            trs.append('<tr><td class="num"><a href="/admin/booking?id=%d">%s</a></td><td>%s</td><td>%s<div class="muted small"><a class="ltr" href="tel:%s">%s</a></div></td><td class="n">%s</td><td class="n">%s</td><td>%s</td><td>%s</td></tr>' % (
+                r['id'], hm(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), E(r['phone']), eg(r['paid_total']), eg(sh) if sh is not None else "", badge(r['status']), act))
         t = tbl(["الوقت", "الملعب", "العميل", "المبلغ", "نصيب المنصة" if pl else "حصتك", "الحالة", ""], trs, empty("calendar", "لا حجوزات في اليوم ده", "أول ما حد يحجز هتلاقيه هنا."))
         g = slots_html(c, day, s, own, False)
         body = daynav(day, "/admin/bookings") + stats + '<div class="card"><h3>الحجوزات</h3>%s</div>' % t + ('<div class="card-h"><h2>خريطة المواعيد</h2></div>' + g if g else "")
@@ -320,11 +426,14 @@ class H(BaseHTTPRequestHandler):
             m = int((now() - dt.datetime.fromisoformat(r['submitted_at'] or r['created'])).total_seconds() // 60)
             return "%d دقيقة" % m if m < 60 else "%d ساعة %d دقيقة" % (m // 60, m % 60)
         for r in rows:
+            quick = "".join(form("/admin/reject", '<input type="hidden" name="id" value="%d"><input type="hidden" name="reason" value="%s"><button class="btn btn-ghost btn-sm">%s</button>' % (r['id'], q_, q_)) for q_ in ("المبلغ ماوصلش", "المرجع غلط", "المبلغ ناقص"))
             btn = (form("/admin/confirm", '<input type="hidden" name="id" value="%d"><button class="btn btn-ok">تأكيد الاستلام</button>' % r['id']) +
-                   form("/admin/reject", '<input type="hidden" name="id" value="%d"><div class="row"><input name="reason" placeholder="سبب الرفض" list="rs" required maxlength="100">' % r['id'] + '<button class="btn btn-danger">رفض</button></div>')) if can else ""
-            out += ('<div class="card qcard"><div class="card-h"><h3>%s ج <span class="muted small">· مستني من %s</span></h3>%s</div><dl class="qgrid"><div><dt>العميل</dt><dd>%s</dd></div><div><dt>الموبايل</dt><dd class="ltr">%s</dd></div>'
+                   form("/admin/reject", '<input type="hidden" name="id" value="%d"><div class="row"><input name="reason" placeholder="سبب آخر" required maxlength="100">' % r['id'] + '<button class="btn btn-danger btn-sm">رفض</button></div>') +
+                   '<div class="quick-reject"><span class="muted small">رفض سريع</span>%s</div>' % quick) if can else ""
+            btn += '<a class="btn btn-quiet btn-sm" href="/admin/booking?id=%d">التفاصيل</a>' % r['id']
+            out += ('<div class="card qcard"><div class="card-h"><h3>%s ج <span class="muted small">· مستني من %s</span></h3>%s</div><dl class="qgrid"><div><dt>العميل</dt><dd>%s</dd></div><div><dt>الموبايل</dt><dd><a class="ltr" href="tel:%s">%s</a></dd></div>'
                     '<div><dt>مرجع التحويل المكتوب</dt><dd class="ltr">%s</dd></div><div><dt>ملاحظة</dt><dd>%s</dd></div><div><dt>الملعب والموعد</dt><dd>%s<br><span class="muted small">%s · %s</span></dd></div></dl>%s</div>') % (
-                eg(r['paid_total']), wait(r), badge('awaiting'), E(r['name']), E(r['phone']), E(r['transfer_ref'] or ""), E(r['pay_note'] or "-"), E(r['pn']), when(r['day'], r['start_min']), ref(r['pay_ref']), ('<div class="row">%s</div>' % btn) if btn else "")
+                eg(r['paid_total']), wait(r), badge('awaiting'), E(r['name']), E(r['phone']), E(r['phone']), E(r['transfer_ref'] or ""), E(r['pay_note'] or "-"), E(r['pn']), when(r['day'], r['start_min']), ref(r['pay_ref']), ('<div class="row">%s</div>' % btn) if btn else "")
         if not rows: out += '<div class="card">%s</div>' % empty("check", "لا توجد تحويلات بانتظار التأكيد", "أي حجز العميل يرسل له مرجع تحويل هيظهر هنا.")
         else: out += '<datalist id="rs"><option value="المبلغ ماوصلش"><option value="المرجع غلط"><option value="المبلغ ناقص"></datalist><p class="muted small">اتأكد من وصول المبلغ في InstaPay قبل «تأكيد الاستلام». الرفض بيرجّع الموعد متاح ويظهر السبب للعميل. الأقدم فوق.</p>'
         return self.out(shell("طابور التأكيد", out, "/admin/queue", "", "%d حجز" % len(rows)))
@@ -336,12 +445,19 @@ class H(BaseHTTPRequestHandler):
             if b: audit(c, self.ip(), "idor_attempt", "booking %d" % bid, _tl.who)
             raise Bad("غير موجود.", 404)
         rf = c.execute("select * from refunds where booking_id=?", (bid,)).fetchone()
-        kv = [("الملعب", E(b['pn'])), ("المالك", E(b['oname'])), ("الموعد", "%s · من %s إلى %s" % (dl(b['day']), hm(b['start_min']), hm(b['end_min']))), ("العميل", E(b['name'])), ("الموبايل", '<span class="ltr">%s</span>' % E(b['phone'])), ("المرجع", '<span class="ltr">%s</span>' % E(b['pay_ref'])), ("الحالة", badge(b['status']))]
+        kv = [("الملعب", E(b['pn'])), ("المالك", E(b['oname'])), ("الموعد", "%s · من %s إلى %s" % (dl(b['day']), hm(b['start_min']), hm(b['end_min']))), ("العميل", E(b['name'])), ("الموبايل", '<a class="ltr" href="tel:%s">%s</a>' % (E(b['phone']), E(b['phone']))), ("المرجع", '<span class="ltr">%s</span>' % E(b['pay_ref'])), ("الحالة", badge(b['status']))]
         if b['transfer_ref']: kv.append(("مرجع التحويل", '<span class="ltr">%s</span>' % E(b['transfer_ref'])))
         if b['reject_reason']: kv.append(("سبب الرفض", E(b['reject_reason'])))
         if rf: kv.append(("الاسترداد", "%s ج (%s)" % (eg(rf['amount']), "اتحوّل" if rf['status'] == 'done' else "مستني التحويل")))
         split = '<table><thead><tr><th>سعر الحجز</th><th>عمولة البوابة</th><th>نصيب المنصة</th><th>نصيب الملعب</th></tr></thead><tbody><tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr></tbody></table>' % tuple(eg(b[k]) + " ج" for k in ("paid_total", "gateway_fee", "platform_cut", "owner_cut"))
-        body = '<div class="card"><dl class="kv">%s</dl></div><div class="card"><h3>التقسيم المالي</h3><div class="table-wrap">%s</div></div><a class="btn btn-ghost" href="/admin/bookings?day=%s">رجوع</a>' % ("".join("<dt>%s</dt><dd>%s</dd>" % x for x in kv), split, b['day'])
+        act = ""
+        if b['status'] == 'awaiting' and own is None:
+            act = '<div class="card"><h3>إجراءات الحجز</h3><div class="row">%s%s</div></div>' % (
+                form("/admin/confirm", '<input type="hidden" name="id" value="%d"><button class="btn btn-ok">تأكيد الاستلام</button>' % bid),
+                form("/admin/reject", '<input type="hidden" name="id" value="%d"><div class="row"><input name="reason" placeholder="سبب الرفض" required maxlength="100">' % bid + '<button class="btn btn-danger">رفض</button></div>'))
+        elif b['status'] == 'confirmed':
+            act = '<div class="card"><h3>إجراءات الحجز</h3>%s</div>' % form("/admin/cancel", '<input type="hidden" name="id" value="%d"><input type="hidden" name="day" value="%s"><button class="btn btn-danger">إلغاء الحجز واسترداد المبلغ</button>' % (bid, b['day']), "إلغاء الحجز واسترداد المبلغ كامل للعميل؟")
+        body = '<div class="card"><dl class="kv">%s</dl></div>%s<div class="card"><h3>التقسيم المالي</h3><div class="table-wrap">%s</div></div><a class="btn btn-ghost" href="/admin/bookings?day=%s">رجوع</a>' % ("".join("<dt>%s</dt><dd>%s</dd>" % x for x in kv), act, split, b['day'])
         return self.out(shell("حجز #%d" % bid, body, "/admin/bookings"))
 
     # ---------------------------------------------------------------- settings / owners
@@ -351,16 +467,16 @@ class H(BaseHTTPRequestHandler):
         if pl:
             def num(n, lo, hi, v, extra=""): return '<input type="number" name="%s" value="%s" min="%d" max="%d" required %s>' % (n, v, lo, hi, extra)
             out += '<div class="card"><h3>إعدادات المنصة</h3>' + form("/admin/hours",
-                '<div class="grid2">' + fld("ساعة الفتح", num("open_h", 0, 23, s['open_h'])) + fld("ساعة الإغلاق", num("close_h", 1, 24, s['close_h']), "24 = منتصف الليل")
+                '<div class="grid2">' + fld("ساعة الفتح", '<select name="open_h">%s</select>' % hour_opts(s['open_h'], 0, 23)) + fld("ساعة الإغلاق", '<select name="close_h">%s</select>' % hour_opts(s['close_h'], 1, 24), "12:00 ص = منتصف الليل")
                 + fld("مدة الحجز (دقيقة)", '<select name="slot_min">%s</select>' % "".join('<option %s>%d</option>' % ('selected' if s['slot_min'] == v else '', v) for v in (30, 60, 90, 120)))
-                + fld("السعر المسائي من الساعة", num("evening_from", 0, 24, s['evening_from']))
+                + fld("السعر المسائي من الساعة", '<select name="evening_from">%s</select>' % hour_opts(s['evening_from'], 0, 24))
                 + fld("مهلة الدفع (دقيقة)", num("hold_min", 1, 240, s['hold_min']), "المدة اللي الموعد بيفضل محجوز فيها للعميل عشان يحوّل ويكتب المرجع. بعد إرسال المرجع الموعد بيفضل محجوز لحد ما يتأكد أو يترفض.")
                 + fld("مهلة الاسترداد (ساعات قبل الموعد)", num("refund_hours", 0, 72, s['refund_hours']), "لو العميل لغى قبل بداية الحجز بالمدة دي أو أكتر، بياخد فلوسه كاملة. بعدها الموعد بيرجع متاح من غير استرداد. لو المالك أو المنصة هي اللي لغت، الاسترداد دايماً كامل.")
                 + fld("عمولة المنصة لكل حجز (ج)", num("platform_fee", 0, 10000, s['platform_fee']), "مبلغ ثابت. ممكن تغيّره لملعب معيّن من جدول الملاعب تحت.")
                 + fld("رقم أو عنوان InstaPay", '<input name="instapay_handle" value="%s" maxlength="40" dir="ltr">' % E(s['instapay_handle']), "اللي بيظهر للعملاء للتحويل.")
                 + fld("تعليمات الدفع (اختياري)", '<input name="instapay_note" value="%s" maxlength="200">' % E(s['instapay_note'])) + '</div><p class="muted small">تأكيد استلام التحويلات من المنصة فقط.</p><button class="btn">حفظ الإعدادات</button>') + '</div>'
         else:
-            out += '<div class="card"><h3>إعدادات المنصة (للعلم)</h3><p class="muted">مواعيد العمل من %d:00 إلى %d:00، مدة الحجز %d دقيقة، السعر المسائي من %d:00. عمولة المنصة الافتراضية %d جنيه لكل حجز.</p></div>' % (s['open_h'], s['close_h'], s['slot_min'], s['evening_from'], s['platform_fee'])
+            out += '<div class="card"><h3>إعدادات المنصة (للعلم)</h3><p class="muted">مواعيد العمل من %s إلى %s، مدة الحجز %d دقيقة، السعر المسائي من %s. عمولة المنصة الافتراضية %d جنيه لكل حجز.</p></div>' % (h12(s['open_h'], 0), h12(s['close_h'] % 24, 0), s['slot_min'], h12(s['evening_from'] % 24, 0), s['platform_fee'])
         forms = ""
         for p in ps:
             fo = fld("عمولة المنصة (ج)", '<input type="number" name="fee_override" value="%s" min="0" max="10000" placeholder="الافتراضي %d">' % ("" if p['fee_override'] is None else p['fee_override'], s['platform_fee']), "فاضي = الافتراضي") if pl else ""
@@ -394,9 +510,9 @@ class H(BaseHTTPRequestHandler):
         for r in rs:
             st = '<span class="badge b-ok">اتحوّل %s</span>' % E((r['done_at'] or "")[:16]) if r['status'] == 'done' else '<span class="badge b-warn">مستني التحويل</span>'
             trs.append('<tr><td class="n num">%s</td><td>%s</td><td class="ltr">%s</td><td>%s<div class="muted small">%s · %s</div></td><td>%s</td><td class="nowrap">%s</td><td>%s</td><td>%s</td></tr>' % (
-                eg(r['amount']), E(r['name']), E(r['phone']), ref(r['pay_ref']), E(r['pn']), when(r['day'], r['start_min']), E(r['reason']), '<span class="ltr">%s</span>' % E(r['created'][:16]), st,
+                eg(r['amount']), E(r['name']), E(r['phone']), ref(r['pay_ref']), E(r['pn']), when(r['day'], r['start_min']), E(r['reason']), dtime(r['created']), st,
                 "" if r['status'] == 'done' else form("/platform/refund/done", '<input type="hidden" name="id" value="%d"><button class="btn btn-ok btn-sm">تم التحويل</button>' % r['id'])))
-        stats = '<div class="stats">%s%s</div>' % (stat("مستني التحويل", money(sum(r['amount'] for r in pend)), "%d عملية" % len(pend), "t-warn" if pend else ""), stat("اتحوّل", money(sum(r['amount'] for r in rs if r['status'] == 'done')), "%d عملية" % (len(rs) - len(pend))))
+        stats = '<div class="stats">%s%s</div>' % (stat("مستني التحويل", money(sum(r['amount'] for r in pend)), "%d عملية" % len(pend), "t-warn" if pend else "", "refund"), stat("اتحوّل", money(sum(r['amount'] for r in rs if r['status'] == 'done')), "%d عملية" % (len(rs) - len(pend)), "", "check"))
         t = tbl(["المبلغ", "العميل", "الموبايل", "الحجز", "السبب", "التاريخ", "الحالة", ""], trs, empty("refund", "لا توجد عمليات استرداد", "أي إلغاء بيستحق استرداد هيظهر هنا."))
         return self.out(shell("الاسترداد", stats + '<div class="card">%s<p class="muted small">التحويل بيتم يدوي من InstaPay على رقم العميل. البرنامج مبيحرّكش فلوس، والزرار بيسجّل إنك حوّلت.</p></div>' % t, "/platform/refunds"))
 
@@ -419,7 +535,7 @@ class H(BaseHTTPRequestHandler):
 
     def g_audit(self, c, s, q, own, today):
         rows = c.execute("select * from audit order by id desc limit 200").fetchall()
-        t = tbl(["الوقت", "الحدث", "التفاصيل", "المستخدم", "IP"], ['<tr><td class="nowrap">%s</td><td><span class="badge b-warn">%s</span></td><td class="small">%s</td><td>%s</td><td class="ltr small">%s</td></tr>' % (E(r['ts']), E(r['event']), E(r['detail']), E(r['username'] or ""), E(r['ip'])) for r in rows], empty("shield", "لا توجد أحداث", "أي طلب مرفوض أو محاولة غير مصرّح بها هتتسجّل هنا."))
+        t = tbl(["الوقت", "الحدث", "التفاصيل", "المستخدم", "IP"], ['<tr><td class="nowrap">%s</td><td><span class="badge b-warn">%s</span></td><td class="small">%s</td><td>%s</td><td class="ltr small">%s</td></tr>' % (dtime(r['ts'], secs=True), E(r['event']), E(r['detail']), E(r['username'] or ""), E(r['ip'])) for r in rows], empty("shield", "لا توجد أحداث", "أي طلب مرفوض أو محاولة غير مصرّح بها هتتسجّل هنا."))
         return self.out(shell("سجل الأمان", '<div class="card">%s<p class="muted small">آخر 200 حدث: طلبات اترفضت (بيانات متلاعب بيها، CSRF، محاولات وصول لحجز مش بتاعها، إلخ). القيم الحساسة مش بتتسجّل.</p></div>' % t, "/platform/audit"))
 
     # ============================================================ POST
@@ -552,7 +668,7 @@ class H(BaseHTTPRequestHandler):
                 c.execute("rollback"); raise Bad("عندك حجوزات كتير لسه ماتأكدتش. كمّل الدفع أو استنى انتهاء المهلة.", 429, "phone_hold_limit")
             if busy(c, p['id'], str(d), a, a + s['slot_min']):
                 c.execute("rollback"); return self.out(public('<div class="card"><h2>الموعد اتحجز</h2><p>الموعد ده اتحجز أو قيد الدفع من شخص تاني.</p><a class="btn" href="/?day=%s">اختار موعد تاني</a></div>' % d, "حجز", "narrow"), 409)
-            amt = price(p, s, a) * 100; fee = min((p['fee_override'] if p['fee_override'] is not None else s['platform_fee']) * 100, amt)
+            amt = int(price(p, s, a)) * 100; fee = min((p['fee_override'] if p['fee_override'] is not None else s['platform_fee']) * 100, amt)
             c.execute("insert or ignore into customers(phone,name,created) values(?,?,?)", (phone, name, str(now()))); cid = c.execute("select id from customers where phone=?", (phone,)).fetchone()[0]
             tok = secrets.token_urlsafe(18)
             cur = c.execute("insert into bookings(pitch_id,day,start_min,end_min,name,phone,amount,status,held_until,created,owner_id,gateway_fee,platform_cut,owner_cut,paid_total,token,customer_id) values(?,?,?,?,?,?,?,'held',?,?,?,0,?,?,?,?,?)",
@@ -575,7 +691,7 @@ class H(BaseHTTPRequestHandler):
             audit(c, ip, "duplicate_transfer_ref", "booking %d" % b['id']); err = "المرجع ده اتسجّل قبل كده على حجز تاني. اتأكد من المرجع أو كلّم صاحب الخدمة."
         if err:
             if not err.startswith("المرجع ده"): audit(c, ip, "invalid_input", "pay/submit: transfer_ref/note")
-            return self.out(public(pay_page(c, s, b, err), "الدفع", "narrow"), 400)
+            return self.out(public(pay_page(c, s, b, err, self.link_base()), "الدفع", "narrow"), 400)
         c.execute("update bookings set status='awaiting',held_until=null,transfer_ref=?,pay_note=?,submitted_at=? where id=? and status='held'", (ref, note, str(now()), b['id']))
         return self.out(b"", 303, "/pay?t=" + b['token'])
 

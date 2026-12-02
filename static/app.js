@@ -1,4 +1,95 @@
-document.addEventListener("submit",function(e){var f=e.target;if(f.dataset&&f.dataset.confirm&&!window.confirm(f.dataset.confirm)){e.preventDefault();}});
-document.addEventListener("click",function(e){var b=e.target.closest("[data-copy]");if(!b)return;var v=b.getAttribute("data-copy"),old=b.textContent;
-function done(){b.textContent="تم النسخ";setTimeout(function(){b.textContent=old;},1500);}
-if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(v).then(done);}else{var t=document.createElement("textarea");t.value=v;document.body.appendChild(t);t.select();try{document.execCommand("copy");done();}catch(x){}document.body.removeChild(t);}});
+/* malaeb · interface behaviour. No dependencies, no inline handlers (CSP-safe). */
+(function () {
+  "use strict";
+
+  var body = document.body;
+  var side = document.getElementById("sidebar");
+  var opener = document.querySelector("[data-nav-open]");
+  var MOBILE = 980;
+
+  function isMobile() { return window.innerWidth <= MOBILE; }
+
+  function syncInert() {
+    if (!side) return;
+    try { side.inert = isMobile() && !body.classList.contains("nav-open"); } catch (e) {}
+  }
+
+  function setNav(open) {
+    body.classList.toggle("nav-open", open);
+    if (opener) opener.setAttribute("aria-expanded", open ? "true" : "false");
+    syncInert();
+    if (!isMobile()) return;
+    if (open && side) {
+      var first = side.querySelector("a[href], button");
+      if (first) first.focus({ preventScroll: true });
+    } else if (opener) {
+      opener.focus({ preventScroll: true });
+    }
+  }
+
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("[data-nav-open]")) { setNav(true); return; }
+    if (e.target.closest("[data-nav-close]")) { setNav(false); return; }
+    if (body.classList.contains("nav-open") && side && !side.contains(e.target)) { setNav(false); return; }
+
+    var copy = e.target.closest("[data-copy]");
+    if (!copy) return;
+    e.preventDefault();
+    var value = copy.getAttribute("data-copy") || "";
+    var target = copy.querySelector(".copy-label") || copy;
+    var original = target.textContent;
+    var finish = function () {
+      copy.classList.add("is-copied");
+      target.textContent = "تم النسخ";
+      setTimeout(function () {
+        copy.classList.remove("is-copied");
+        target.textContent = original;
+      }, 1600);
+    };
+    var fallback = function () {
+      var t = document.createElement("textarea");
+      t.value = value;
+      t.setAttribute("readonly", "");
+      t.style.position = "fixed";
+      t.style.opacity = "0";
+      document.body.appendChild(t);
+      t.select();
+      try { document.execCommand("copy"); finish(); } catch (err) {}
+      document.body.removeChild(t);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(value).then(finish, fallback);
+    } else {
+      fallback();
+    }
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && body.classList.contains("nav-open")) setNav(false);
+  });
+
+  window.addEventListener("resize", function () {
+    if (!isMobile() && body.classList.contains("nav-open")) setNav(false);
+    syncInert();
+  });
+
+  var ticking = false;
+  window.addEventListener("scroll", function () {
+    if (ticking) return;
+    ticking = true;
+    window.requestAnimationFrame(function () {
+      body.classList.toggle("scrolled", window.scrollY > 8);
+      ticking = false;
+    });
+  }, { passive: true });
+
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (form.dataset && form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
+      e.preventDefault();
+    }
+  });
+
+  syncInert();
+  body.classList.toggle("scrolled", window.scrollY > 8);
+})();

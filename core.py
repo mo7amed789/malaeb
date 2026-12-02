@@ -53,7 +53,7 @@ def pw_problem(p, username=""):
 
 
 # ---------------------------------------------------------------- database
-DEFAULTS = {"open_h": "14", "close_h": "24", "slot_min": "60", "hold_min": "30", "evening_from": "18", "platform_fee": "10",
+DEFAULTS = {"open_h": "12", "close_h": "24", "slot_min": "60", "hold_min": "30", "evening_from": "18", "platform_fee": "10",
             "instapay_handle": "", "instapay_note": "", "confirm_by": "platform", "refund_hours": "3"}
 TEXT_KEYS = ('instapay_handle', 'instapay_note', 'confirm_by')
 def db():
@@ -77,6 +77,20 @@ def init():
         create unique index if not exists uq_active_slot on bookings(pitch_id,day,start_min) where status in('held','awaiting','confirmed');
         create unique index if not exists uq_token on bookings(token) where token is not null;""")
         for k, v in DEFAULTS.items(): c.execute("insert or ignore into settings values(?,?)", (k, v))
+        # first-run demo seed: one platform admin + a couple of pitches so the UI is immediately usable
+        if not c.execute("select 1 from users where role='platform'").fetchone():
+            sl, h = mk_hash('demo1234')
+            c.execute("insert into users(username,role,salt,hash,must_change,created) values(?,?,?,?,?,?)",
+                      ('admin', 'platform', sl, h, 0, now().isoformat()))
+            oid = c.execute("insert into owners(name) values(?)", ('ملاعب النجوم',)).lastrowid
+            c.execute("insert into pitches(owner_id,name,size,price,evening_price,active) values(?,?,?,?,?,?)",
+                      (oid, 'النجوم 1', 'خماسي', 300, 400, 1))
+            c.execute("insert into pitches(owner_id,name,size,price,evening_price,active) values(?,?,?,?,?,?)",
+                      (oid, 'النجوم 2', 'خماسي', 300, 400, 1))
+            c.execute("insert into pitches(owner_id,name,size,price,evening_price,active) values(?,?,?,?,?,?)",
+                      (oid, 'الفرسان 1', 'سباعي', 450, 600, 1))
+            c.execute("insert into pitches(owner_id,name,size,price,evening_price,active) values(?,?,?,?,?,?)",
+                      (oid, 'الفرسان 2', 'خماسي', 350, 450, 1))
         c.close()
     finally:
         os.umask(old)
@@ -156,14 +170,28 @@ def eg(c):  # piasters -> text
     c = c or 0; return "{:,}".format(c // 100) if c % 100 == 0 else "{:,}.{:02d}".format(c // 100, c % 100)
 def neg(c): return '<span class="ltr">-%s</span>' % eg(c)
 def dl(day): return '<span class="ltr">%s</span>' % day
-def when(day, m): return '<span class="ltr">%s %s</span>' % (day, hm(m))
+def when(day, m): return '%s %s' % (dl(day), hm(m))
 def ref(r): return '<span class="ltr">%s</span>' % E(r)
-def hm(m): return "%02d:%02d" % ((m // 60) % 24, m % 60)
+def h12(h, m=0, s=None):
+    suffix = "ص" if h < 12 else "م"
+    hh = h % 12 or 12
+    return ("%d:%02d:%02d %s" % (hh, m, s, suffix)) if s is not None else ("%d:%02d %s" % (hh, m, suffix))
+def hm(total): return h12((total // 60) % 24, total % 60)
+def dtime(value, secs=False):
+    try:
+        dv = value if isinstance(value, dt.datetime) else dt.datetime.fromisoformat(str(value)[:19])
+    except (TypeError, ValueError):
+        return E(str(value))
+    return '%s %s' % (dl(dv.strftime('%Y-%m-%d')), h12(dv.hour, dv.minute, dv.second) if secs else h12(dv.hour, dv.minute))
+def hour_opts(value, lo=0, hi=23):
+    v0 = int(value)
+    return ''.join('<option value="%d"%s>%s</option>' % (v, ' selected' if v == v0 else '', h12(v % 24, 0)) for v in range(lo, hi + 1))
 DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 def dname(d): return DAYS[d.weekday()]
 def week_start(d): return d - dt.timedelta(days=(d.weekday() - 5) % 7)  # Saturday
 def price(p, s, start):
-    return p['evening_price'] if p['evening_price'] and start >= s['evening_from'] * 60 else p['price']
+    v = p['evening_price'] if p['evening_price'] and start >= s['evening_from'] * 60 else p['price']
+    return str(v)
 def busy(c, pid, day, a, b):
     return c.execute("select 1 from bookings where pitch_id=? and day=? and status in('held','awaiting','confirmed') and start_min<? and end_min>?", (pid, day, b, a)).fetchone() is not None
 def slot_start(b): return dt.datetime.combine(dt.date.fromisoformat(b['day']), dt.time()) + dt.timedelta(minutes=b['start_min'])
@@ -184,78 +212,199 @@ ICONS = {
  "sliders": '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
  "users": '<path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>',
  "shield": '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
- "plus": '<path d="M12 5v14M5 12h14"/>', "check": '<path d="M20 6L9 17l-5-5"/>', "alert": '<path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4M12 17h.01"/>',
- "clock": '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>', "pitch": '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14"/><circle cx="12" cy="12" r="3"/>',
+ "plus": '<path d="M12 5v14M5 12h14"/>',
+ "bolt": '<path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/>',
+ "search": '<circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16.7 16.7"/>',
+ "check": '<path d="M20 6L9 17l-5-5"/>',
+ "alert": '<path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0zM12 9v4M12 17h.01"/>',
+ "clock": '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+ "pitch": '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14"/><circle cx="12" cy="12" r="3"/>',
+ "menu": '<path d="M3 6h18M3 12h18M3 18h18"/>',
+ "close": '<path d="M18 6L6 18M6 6l12 12"/>',
+ "info": '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+ "trend": '<path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
+ "chev_right": '<path d="M9 18l6-6-6-6"/>',
+ "chev_left": '<path d="M15 18l-6-6 6-6"/>',
+ "logout": '<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>',
 }
 def ic(n): return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">%s</svg>' % ICONS[n]
-LOGO = '<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#3157d5"/><rect x="8" y="11" width="24" height="18" rx="2" fill="none" stroke="#fff" stroke-width="2"/><path d="M20 11v18" stroke="#fff" stroke-width="2"/><circle cx="20" cy="20" r="3.5" fill="none" stroke="#fff" stroke-width="2"/></svg>'
+LOGO = ('<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#2f4bd8"/>'
+        '<rect x="8.5" y="11" width="23" height="18" rx="2.5" fill="none" stroke="#fff" stroke-opacity=".92" stroke-width="1.8"/>'
+        '<path d="M20 11v18" stroke="#fff" stroke-opacity=".92" stroke-width="1.8"/>'
+        '<circle cx="20" cy="20" r="3.6" fill="none" stroke="#fff" stroke-width="1.8"/></svg>')
 LAB = {'confirmed': ('مؤكد', 'ok'), 'held': ('قيد الدفع', 'warn'), 'awaiting': ('بانتظار التأكيد', 'info'), 'rejected': ('مرفوض', 'bad'),
        'cancelled': ('ملغي', 'neutral'), 'expired': ('انتهت المهلة', 'neutral'), 'failed': ('فشل', 'bad')}
 def badge(st, text=None):
     l, t = LAB.get(st, (st, 'neutral')); return '<span class="badge b-%s">%s</span>' % (t, E(text or l))
 def CS(): return '<input type="hidden" name="_csrf" value="%s">' % E(getattr(_tl, 'csrf', ''))
-def alert(msg, kind="warn"): return '<div class="alert a-%s">%s</div>' % (kind, msg)
+ALERT_ICON = {"ok": "check", "bad": "alert", "warn": "alert", "info": "info"}
+def alert(msg, kind="warn"):
+    role = "alert" if kind in ("bad", "warn") else "status"
+    return '<div class="alert a-%s" role="%s"><span class="al-ic">%s</span><div class="al-tx">%s</div></div>' % (
+        kind, role, ic(ALERT_ICON.get(kind, "info")), msg)
 def empty(icon, title, text="", action=""):
     return '<div class="empty"><div class="ic">%s</div><h3>%s</h3><p>%s</p>%s</div>' % (ic(icon), title, text, action)
 def tbl(heads, rows, empty_html=""):
     if not rows: return empty_html
     return '<div class="table-wrap"><table><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>' % ("".join("<th>%s</th>" % h for h in heads), "".join(rows))
-def stat(label, value, sub="", tone=""):
-    return '<div class="stat %s"><div class="l">%s</div><div class="v">%s</div><div class="s">%s</div></div>' % (tone, label, value, sub)
+def stat(label, value, sub="", tone="", icon=""):
+    chip = '<span class="st-ic">%s</span>' % ic(icon) if icon else ""
+    return '<div class="stat %s"><div class="st-top"><div class="l">%s</div>%s</div><div class="v">%s</div><div class="s">%s</div></div>' % (
+        tone, label, chip, value, sub)
 def money(c): return '%s <small>ج</small>' % eg(c)
-def fld(label, inp, hint=""): return '<div class="fld"><label>%s</label>%s%s</div>' % (label, inp, ('<div class="h">%s</div>' % hint) if hint else "")
+def fld(label, inp, hint=""):
+    fld.seq += 1
+    fid = "f%d" % fld.seq
+    m = re.search(r"<(input|select|textarea)\b([^>]*)>", inp)
+    if m and "id=" not in m.group(2):
+        attrs = m.group(2).rstrip().rstrip("/")
+        if hint: attrs += ' aria-describedby="%s-h"' % fid
+        inp = inp[:m.start()] + '<%s%s id="%s">' % (m.group(1), attrs, fid) + inp[m.end():]
+        lab = '<label for="%s">%s</label>' % (fid, label)
+    else:
+        lab = '<label>%s</label>' % label
+    h = '<div class="h" id="%s-h">%s</div>' % (fid, hint) if hint else ""
+    return '<div class="fld">%s%s%s</div>' % (lab, inp, h)
+fld.seq = 0
 def form(action, inner, confirm="", cls=""):
     return '<form method="post" action="%s"%s%s>%s%s</form>' % (action, (' data-confirm="%s"' % E(confirm)) if confirm else "", (' class="%s"' % cls) if cls else "", CS(), inner)
 
-HEAD = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>%s</title><link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script></head>'
-NAV_PLATFORM = [("/admin", "dashboard", "لوحة التحكم"), ("/admin/bookings", "calendar", "حجوزات اليوم"), ("/admin/queue", "inbox", "طابور التأكيد"), ("/platform/refunds", "refund", "الاسترداد"),
-                ("/platform", "wallet", "التسوية"), ("/admin/settings", "sliders", "الملاعب والإعدادات"), ("/platform/owners", "users", "المالكون"), ("/platform/audit", "shield", "سجل الأمان")]
-NAV_OWNER = [("/admin", "dashboard", "لوحة التحكم"), ("/admin/bookings", "calendar", "حجوزات اليوم"), ("/admin/queue", "inbox", "بانتظار التأكيد"), ("/admin/settings", "sliders", "ملاعبي وأسعارها")]
+FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%232f4bd8'/%3E"
+           "%3Crect x='8.5' y='11' width='23' height='18' rx='2.5' fill='none' stroke='%23fff' stroke-opacity='.9' stroke-width='1.8'/%3E"
+           "%3Cpath d='M20 11v18' stroke='%23fff' stroke-opacity='.9' stroke-width='1.8'/%3E"
+           "%3Ccircle cx='20' cy='20' r='3.6' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E")
+HEAD = ('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        '<meta name="robots" content="noindex"><meta name="color-scheme" content="light">'
+        '<meta name="theme-color" content="#0a1430"><title>%s</title>'
+        '<link rel="icon" type="image/svg+xml" href="' + FAVICON.replace("%", "%%") + '">'
+        '<link rel="preload" as="font" type="font/woff" href="/static/NotoSansArabic-Regular.woff" crossorigin>'
+        '<link rel="preload" as="font" type="font/woff" href="/static/NotoSansArabic-Bold.woff" crossorigin>'
+        '<link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script></head>')
+
+NAV_PLATFORM = [("العمليات", [("/admin", "dashboard", "لوحة التحكم"), ("/admin/bookings", "calendar", "حجوزات اليوم"),
+                              ("/admin/queue", "inbox", "طابور التأكيد"), ("/platform/refunds", "refund", "الاسترداد")]),
+                ("الإدارة", [("/platform", "wallet", "التسوية"), ("/admin/settings", "sliders", "الملاعب والإعدادات"),
+                            ("/platform/owners", "users", "المالكون"), ("/platform/audit", "shield", "سجل الأمان")])]
+NAV_OWNER = [("ملعبي", [("/admin", "dashboard", "لوحة التحكم"), ("/admin/bookings", "calendar", "حجوزات اليوم"),
+                        ("/admin/queue", "inbox", "بانتظار التأكيد"), ("/admin/settings", "sliders", "ملاعبي وأسعارها")])]
+
+def _nav(role, active, cnt):
+    groups = NAV_PLATFORM if role == 'platform' else NAV_OWNER
+    out = ""
+    for group, items in groups:
+        out += '<div class="nav-sec">%s</div>' % group
+        for href, icon, lab in items:
+            n = cnt.get(href, 0)
+            out += '<a href="%s"%s>%s<span>%s</span>%s</a>' % (
+                href, ' class="on" aria-current="page"' if href == active else "", ic(icon), lab, ('<span class="cnt">%d</span>' % n) if n else "")
+    return out
+
 def shell(title, body, active="", actions="", sub=""):
     who = getattr(_tl, 'who', ''); role = getattr(_tl, 'role', ''); cnt = getattr(_tl, 'counts', {})
-    nav = ""
-    for href, icon, lab in (NAV_PLATFORM if role == 'platform' else NAV_OWNER):
-        n = cnt.get(href, 0)
-        nav += '<a href="%s"%s>%s<span>%s</span>%s</a>' % (href, ' class="on"' if href == active else "", ic(icon), lab, ('<span class="cnt">%d</span>' % n) if n else "")
-    foot = '<a class="userchip" href="/account/password" title="تغيير كلمة السر"><span class="avatar">%s</span><span class="t"><span class="uname">%s</span><span class="urole">%s</span></span></a>%s' % (
-        E(who[:1]), E(who), "أدمن المنصة" if role == 'platform' else "مالك ملعب", form("/logout", '<button class="btn btn-ghost btn-sm">خروج</button>'))
-    return (HEAD % (E(title) + " · ملاعب") + '<body class="app"><aside class="side"><div class="brand">%s<span>ملاعب<small>لوحة الإدارة</small></span></div><nav>%s</nav><div class="side-foot">%s</div></aside>'
-            '<main class="content"><div class="topbar"><div><h1>%s</h1>%s</div><div class="row">%s</div></div>%s</main></body></html>' % (
-        LOGO, nav, foot, E(title), ('<div class="sub">%s</div>' % sub) if sub else "", actions, body)).encode()
-def public(body, title="احجز ملعبك", width=""):
+    eyebrow = "لوحة المنصة" if role == 'platform' else "بوابة المالك"
+    rolelab = "أدمن المنصة" if role == 'platform' else "مالك ملعب"
+    foot = ('<a class="userchip" href="/account/password" title="الحساب وكلمة السر"><span class="avatar" aria-hidden="true">%s</span>'
+            '<span class="t"><span class="uname">%s</span><span class="urole">%s</span></span></a>%s') % (
+        E(who[:1]), E(who), rolelab,
+        form("/logout", '<button class="btn btn-quiet btn-sm" title="تسجيل الخروج" aria-label="تسجيل الخروج">%s<span>خروج</span></button>' % ic("logout")))
+    page = HEAD % (E(title) + " · ملاعب")
+    page += ('<body class="app"><a class="skip" href="#main">تخطّى إلى المحتوى</a>'
+             '<div class="scrim" data-nav-close></div>'
+             '<aside class="side" id="sidebar" aria-label="التنقل الرئيسي">'
+             '<div class="side-head"><div class="brand">%s<span>ملاعب<small>لوحة الإدارة</small></span></div>'
+             '<button type="button" class="icon-btn side-x" data-nav-close aria-label="إغلاق القائمة">%s</button></div>'
+             '<nav class="nav">%s</nav><div class="side-foot">%s</div></aside>'
+             '<main class="content" id="main"><header class="topbar">'
+             '<button type="button" class="icon-btn menu-btn" data-nav-open aria-controls="sidebar" aria-expanded="false" aria-label="فتح القائمة">%s</button>'
+             '<div class="tb-t"><div class="eyebrow">%s</div><h1>%s</h1>%s</div>'
+             '<div class="tb-a">%s</div></header><div class="page">%s</div></main></body></html>') % (
+        LOGO, ic("close"), _nav(role, active, cnt), foot, ic("menu"), eyebrow, E(title),
+        ('<p class="sub">%s</p>' % sub) if sub else "", actions, body)
+    return page.encode()
+
+def public(body, title="احجز ملعبك", width="", cls="", nav=""):
     who = getattr(_tl, 'who', '')
     link = '<a class="btn btn-ghost btn-sm" href="/admin">لوحة الإدارة</a>' if who else '<a class="btn btn-ghost btn-sm" href="/login">دخول الإدارة</a>'
-    return (HEAD % (E(title) + " · ملاعب") + '<body class="pub"><header class="pubbar"><div class="brand">%s<span>ملاعب<small>حجز الملاعب أونلاين</small></span></div>%s</header><main class="wrap %s">%s</main><div class="foot">ملاعب · نظام حجز الملاعب</div></body></html>' % (LOGO, link, width, body)).encode()
+    page = HEAD % (E(title) + " · ملاعب")
+    page += ('<body class="pub%s"><a class="skip" href="#main">تخطّى إلى المحتوى</a><header class="pubbar"><div class="pub-in">'
+             '<a class="brand" href="/">%s<span>ملاعب<small>احجز .. العب .. استمتع</small></span></a>'
+             '<div class="pub-nav">%s%s</div></div></header>'
+             '<main class="wrap %s" id="main">%s</main>'
+             '<footer class="foot"><div class="foot-in"><span>ملاعب · نظام حجز الملاعب</span>'
+             '<span class="dsep">الدفع عبر InstaPay</span><span class="ltr">%d</span></div></footer></body></html>') % (
+        (" " + cls) if cls else "", LOGO, nav, link, width, body, dt.date.today().year)
+    return page.encode()
+
+DAYS_SHORT = ["اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت", "أحد"]
 def daynav(day, base, lo=None, hi=None, extra=""):
-    d = dt.date.fromisoformat(day); p = d - dt.timedelta(1); n = d + dt.timedelta(1); t = dt.date.today()
-    prev = '<a class="btn btn-ghost btn-sm" href="%s?day=%s%s">→ السابق</a>' % (base, p, extra) if (lo is None or p >= lo) else '<span></span>'
-    nxt = '<a class="btn btn-ghost btn-sm" href="%s?day=%s%s">التالي ←</a>' % (base, n, extra) if (hi is None or n <= hi) else '<span></span>'
-    today = '' if d == t else '<a class="btn btn-ghost btn-sm" href="%s?day=%s%s">اليوم</a>' % (base, t, extra)
-    return '<div class="daynav">%s<div class="d">%s<small>%s</small></div>%s%s</div>' % (prev, d, dname(d), nxt, today)
-def slots_html(c, day, s, own=None, public_view=False):
+    d = dt.date.fromisoformat(day); t = dt.date.today()
+    def ok(x): return (lo is None or x >= lo) and (hi is None or x <= hi)
+    def lnk(x, label, rel=""):
+        return '<a class="btn btn-ghost btn-sm" href="%s?day=%s%s"%s>%s</a>' % (base, x, extra, (' rel="%s"' % rel) if rel else "", label)
+    p = d - dt.timedelta(1); n = d + dt.timedelta(1)
+    prev = lnk(p, ic("chev_right") + " السابق", "prev") if ok(p) else '<span class="dn-ghost"></span>'
+    nxt = lnk(n, "التالي " + ic("chev_left"), "next") if ok(n) else ''
+    today = '' if d == t else '<a class="btn btn-quiet btn-sm" href="%s?day=%s%s">اليوم</a>' % (base, t, extra)
+    start = week_start(d); wk = ""
+    for i in range(7):
+        x = start + dt.timedelta(i)
+        body = '<span class="wd-n">%s</span><span class="wd-d">%d</span>' % (DAYS_SHORT[x.weekday()], x.day)
+        if not ok(x):
+            wk += '<span class="wd off" aria-hidden="true">%s</span>' % body
+        else:
+            cls = "wd on" if x == d else "wd"
+            if x == t: cls += " today"
+            wk += '<a class="%s" href="%s?day=%s%s"%s aria-label="%s %s">%s</a>' % (
+                cls, base, x, extra, ' aria-current="date"' if x == d else "", dname(x), x, body)
+    return ('<div class="daynav"><div class="dn-head">%s<div class="d"><b>%s</b><small class="ltr">%s</small></div>'
+            '<div class="dn-right">%s%s</div></div><div class="week">%s</div></div>') % (
+        prev, dname(d), d, nxt, today, wk)
+
+
+def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True):
     q = "select p.*,o.name oname from pitches p join owners o on o.id=p.owner_id where p.active=1 and p.price>0"
     pr = []
     if own: q += " and p.owner_id=?"; pr.append(own)
     ps = c.execute(q + " order by p.id", pr).fetchall()
     if not ps: return None
-    out = '<div class="legend"><span class="badge b-ok">متاح</span><span class="badge b-bad">محجوز</span><span class="badge b-warn">قيد الدفع</span><span class="badge b-info">بانتظار التأكيد</span></div>'
+    out = ('<div class="legend"><span class="badge b-ok">متاح</span><span class="badge b-bad">محجوز</span>'
+           '<span class="badge b-warn">قيد الدفع</span><span class="badge b-info">بانتظار التأكيد</span></div>')
     nowdt = now()
     for p in ps:
-        t = '<div class="card pitch"><div class="ph"><h3>%s</h3><span class="muted small">%s%s</span></div><div class="slots">' % (E(p['name']), E(p['size']), (" · " + E(p['oname'])) if public_view else "")
+        inner = ""; free = 0
         m = s['open_h'] * 60
         while m + s['slot_min'] <= s['close_h'] * 60:
             r = c.execute("select status from bookings where pitch_id=? and day=? and status in('held','awaiting','confirmed') and start_min<? and end_min>?", (p['id'], day, m + s['slot_min'], m)).fetchone()
-            lab = "%s" % hm(m)
+            lab = hm(m)
             start = dt.datetime.combine(dt.date.fromisoformat(day), dt.time()) + dt.timedelta(minutes=m)
-            if r and r['status'] == 'confirmed': t += '<span class="slot booked">%s<small>محجوز</small></span>' % lab
-            elif r and r['status'] == 'awaiting': t += '<span class="slot awaiting">%s<small>بانتظار التأكيد</small></span>' % lab
-            elif r: t += '<span class="slot held">%s<small>قيد الدفع</small></span>' % lab
+            if r and r['status'] == 'confirmed':
+                inner += '<span class="slot booked"><span class="slot-t">%s</span><span class="slot-px">محجوز</span></span>' % lab
+            elif r and r['status'] == 'awaiting':
+                inner += '<span class="slot awaiting"><span class="slot-t">%s</span><span class="slot-px">بانتظار التأكيد</span></span>' % lab
+            elif r:
+                inner += '<span class="slot held"><span class="slot-t">%s</span><span class="slot-px">قيد الدفع</span></span>' % lab
             elif start <= nowdt:
-                if not public_view: t += '<span class="slot past">%s<small>انتهى</small></span>' % lab
-            elif public_view: t += '<a class="slot free" href="/book?pitch=%d&amp;day=%s&amp;start=%d">%s<small>%s ج</small></a>' % (p['id'], day, m, lab, price(p, s, m))
-            else: t += '<span class="slot free">%s<small>متاح · %s ج</small></span>' % (lab, price(p, s, m))
+                if not public_view:
+                    inner += '<span class="slot past"><span class="slot-t">%s</span><span class="slot-px">انتهى</span></span>' % lab
+            elif public_view:
+                free += 1
+                cls = "slot free" + (" pick" if pick is not None and m == pick else "")
+                inner += ('<a class="%s" href="/book?pitch=%d&amp;day=%s&amp;start=%d" title="احجز من %s إلى %s" '
+                          'aria-label="احجز %s بسعر %s جنيه"><span class="slot-t">%s</span><span class="slot-px">%s ج</span></a>') % (
+                    cls, p['id'], day, m, lab, hm(m + s['slot_min']), lab, price(p, s, m), lab, price(p, s, m))
+            else:
+                free += 1
+                inner += '<span class="slot free"><span class="slot-t">%s</span><span class="slot-px">%s ج</span></span>' % (lab, price(p, s, m))
             m += s['slot_min']
-        out += t + '</div></div>'
+        prices = [int(price(p, s, s['open_h'] * 60))]
+        if s['evening_from'] < s['close_h']: prices.append(int(price(p, s, s['evening_from'] * 60)))
+        sub = E(p['size']) + ((" · " + E(p['oname'])) if public_view else "") + (" · يبدأ من %d ج" % min(prices))
+        tag = ('<span class="p-tag">%d موعد متاح</span>' % free) if free else '<span class="p-tag off">لا مواعيد متاحة</span>'
+        head = ('<div class="ph"><span class="p-ic">%s</span><div class="p-meta"><h3>%s</h3>'
+                '<span class="p-sub">%s</span></div>%s</div>') % (ic("pitch"), E(p['name']), sub, tag)
+        if not show_head and len(ps) == 1: head = ""
+        out += '<div class="card pitch">%s<div class="slots">%s</div></div>' % (head, inner)
     return out
 
 
@@ -265,15 +414,20 @@ def cancel_card(c, b, s):
     if b['status'] == 'cancelled':
         r = c.execute("select * from refunds where booking_id=?", (b['id'],)).fetchone()
         msg = (alert("الاسترداد: <b>%s جنيه</b> (%s)." % (eg(r['amount']), 'اتحوّل' if r['status'] == 'done' else 'هيتم التحويل لك على رقم الموبايل المسجّل'), "ok")) if r else alert("لا يوجد استرداد لأن الإلغاء كان داخل مهلة الاسترداد.", "warn")
-        return '<div class="card"><h2>تم إلغاء الحجز</h2>%s%s</div>' % (head, msg)
+        return '<div class="card"><div class="card-h"><h2>تم إلغاء الحجز</h2><span class="badge b-neutral">ملغي</span></div>%s%s</div>' % (head, msg)
     if b['status'] == 'held':
-        return '<div class="card"><h2>إلغاء الحجز</h2>%s%s<p class="muted">لسه ماتدفعش. الإلغاء بيفضّي الموعد.</p>%s</div>' % (head, "", form("/cancel/confirm", '<input type="hidden" name="t" value="%s"><button class="btn btn-danger">تأكيد الإلغاء</button>' % tk))
+        return '<div class="card"><div class="card-h"><h2>إلغاء الحجز</h2><span class="badge b-warn">قيد الدفع</span></div>%s<p class="muted">لسه ماتدفعش. الإلغاء بيفضّي الموعد.</p>%s</div>' % (
+            head, form("/cancel/confirm", '<input type="hidden" name="t" value="%s"><button class="btn btn-danger">تأكيد الإلغاء</button>' % tk))
     if b['status'] == 'awaiting':
-        return '<div class="card"><h2>إلغاء الحجز</h2>%s%s</div>' % (head, alert("الحجز بانتظار تأكيد استلام التحويل. كلّم صاحب الخدمة لو عايز تلغي."))
-    if b['status'] != 'confirmed': return '<div class="card"><h2>الحجز غير فعّال</h2>%s</div>' % head
+        return '<div class="card"><div class="card-h"><h2>إلغاء الحجز</h2><span class="badge b-info">بانتظار التأكيد</span></div>%s%s</div>' % (
+            head, alert("الحجز بانتظار تأكيد استلام التحويل. كلّم صاحب الخدمة لو عايز تلغي."))
+    if b['status'] != 'confirmed': return '<div class="card"><div class="card-h"><h2>الحجز غير فعّال</h2><span class="badge b-neutral">غير فعّال</span></div>%s</div>' % head
     st, cut, ok = refund_state(b, s)
-    if now() >= st: return '<div class="card"><h2>إلغاء الحجز</h2>%s%s</div>' % (head, alert("الموعد بدأ أو عدّى، مش ممكن الإلغاء."))
-    if ok: msg = alert("إلغاء دلوقتي = <b>استرداد كامل %s جنيه</b>. آخر ميعاد للاسترداد الكامل: <b>%s</b> (قبل الموعد بـ %s ساعات)." % (eg(b['paid_total']), dl(cut.strftime('%Y-%m-%d %H:%M')), s['refund_hours']), "ok")
-    else: msg = alert("المهلة خلصت (كانت لحد %s). لو لغيت دلوقتي <b>مش هتسترد أي مبلغ</b> (%s جنيه) والموعد هيرجع متاح لغيرك." % (dl(cut.strftime('%Y-%m-%d %H:%M')), eg(b['paid_total'])), "warn")
+    if now() >= st: return '<div class="card"><div class="card-h"><h2>إلغاء الحجز</h2><span class="badge b-bad">انتهى الموعد</span></div>%s%s</div>' % (
+        head, alert("الموعد بدأ أو عدّى، مش ممكن الإلغاء."))
+    if ok: msg = alert("إلغاء دلوقتي = <b>استرداد كامل %s جنيه</b>. آخر ميعاد للاسترداد الكامل: <b>%s</b> (قبل الموعد بـ %s ساعات)." % (eg(b['paid_total']), dtime(cut), s['refund_hours']), "ok")
+    else: msg = alert("المهلة خلصت (كانت لحد %s). لو لغيت دلوقتي <b>مش هتسترد أي مبلغ</b> (%s جنيه) والموعد هيرجع متاح لغيرك." % (dtime(cut), eg(b['paid_total'])), "warn")
     lab = 'تأكيد الإلغاء واسترداد المبلغ' if ok else 'تأكيد الإلغاء بدون استرداد'
-    return '<div class="card"><h2>إلغاء الحجز</h2>%s<p>المدفوع: <b>%s جنيه</b></p>%s%s</div>' % (head, eg(b['paid_total']), msg, form("/cancel/confirm", '<input type="hidden" name="t" value="%s"><button class="btn btn-danger">%s</button>' % (tk, lab)))
+    return '<div class="card"><div class="card-h"><h2>إلغاء الحجز</h2>%s</div>%s<p>المدفوع: <b>%s جنيه</b></p>%s%s</div>' % (
+        badge(b['status']), head, eg(b['paid_total']), msg,
+        form("/cancel/confirm", '<input type="hidden" name="t" value="%s"><button class="btn btn-danger">%s</button>' % (tk, lab)))
