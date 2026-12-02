@@ -156,8 +156,8 @@ a.brand:hover{color:#fff;text-decoration:none}
 .nav a.on{background:rgba(255,255,255,.09);color:#fff;font-weight:700}
 .nav a.on::before{content:"";position:absolute;inset-inline-start:-14px;top:50%;width:3px;height:20px;
   transform:translateY(-50%);border-radius:0 3px 3px 0;background:#7c95ff}
-.nav a svg.i{color:#8798c2}
-.nav a.on svg.i{color:#a9bcff}
+.nav a svg.i{color:#8fa39a}
+.nav a.on svg.i{color:var(--neon)}
 .nav .cnt{margin-inline-start:auto;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;
   padding:0 7px;border-radius:999px;background:rgba(247,144,9,.18);color:#fdb022;font-size:11.5px;font-weight:700}
 .nav a.on .cnt{background:#fff;color:var(--brand-ink)}
@@ -676,7 +676,9 @@ body.pub-home{background:var(--bg)}
   padding:24px 0 0;border-top:1px solid rgba(255,255,255,.16);max-width:900px}
 .lx-feats li{display:flex;align-items:center;gap:10px;min-width:0}
 .lx-fic{display:inline-flex;align-items:center;justify-content:center;flex:none;width:38px;height:38px;
-  border-radius:10px;background:rgba(74,222,128,.14);border:1px solid rgba(74,222,128,.28);color:#7ff0a8}
+  border-radius:10px;background:rgba(163,230,53,.13);border:1px solid rgba(163,230,53,.30);color:var(--neon)}
+.lx-fic-logo{width:auto;padding:0 11px;background:#fff;border-color:rgba(255,255,255,.5)}
+.lx-fip{display:block;width:89px;height:16px}
 .lx-fic .i{width:20px;height:20px}
 .lx-ft{display:flex;flex-direction:column;min-width:0}
 .lx-ft b{font-size:14px;font-weight:800;color:#fff;line-height:1.3}

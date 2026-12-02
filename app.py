@@ -8,6 +8,7 @@ from core import _tl
 STATIC = {"app.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8", "theme.js": "application/javascript; charset=utf-8", "logo.svg": "image/svg+xml", "FONT-LICENSE.txt": "text/plain; charset=utf-8",
           "NotoSansArabic-Regular.woff": "font/woff", "NotoSansArabic-SemiBold.woff": "font/woff", "NotoSansArabic-Bold.woff": "font/woff",
           "NotoSansArabic-Medium.woff": "font/woff", "NotoSansArabic-ExtraBold.woff": "font/woff",
+          "instapay.png": "image/png",
           "hero.jpg": "image/jpeg", "pitch-1.jpg": "image/jpeg", "pitch-2.jpg": "image/jpeg"}
 def loopback_host(v):
     """True لو الـHost أو الـnetloc ده loopback (127.0.0.1 / ::1 / localhost) — بيتجاهل البورت وطريقة الكتابة."""
@@ -82,10 +83,14 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
                  '<button class="lx-go">%s<span>ابحث</span></button></form>') % (
             d, lo_day, today + dt.timedelta(BOOK_AHEAD_DAYS), opts, ic("search"))
     feats = ""
-    for icon, lab, sub in (("bolt", "حجز فوري", "من غير مكالمات"), ("wallet", "دفع عبر InstaPay", "تحويل مباشر وآمن"),
-                           ("check", "تأكيد بعد التحويل", "بنراجع ونأكد بسرعة"),
-                           ("refund", "استرداد كامل", "قبل الموعد بـ %d ساعة" % s['refund_hours'])):
-        feats += '<li><span class="lx-fic">%s</span><span class="lx-ft"><b>%s</b><small>%s</small></span></li>' % (ic(icon), lab, sub)
+    for icon, lab, sub in (("zap", "حجز فوري", "من غير مكالمات"), ("instapay", "دفع عبر InstaPay", "تحويل مباشر وآمن"),
+                           ("badgecheck", "تأكيد بعد التحويل", "بنراجع ونأكد بسرعة"),
+                           ("refund2", "استرداد كامل", "قبل الموعد بـ %d ساعة" % s['refund_hours'])):
+        if icon == "instapay":  # the official wordmark from instapay.eg, on a white tile so it reads on the dark hero
+            visual, cls = '<img class="lx-fip" src="/static/instapay.png" alt="InstaPay" width="89" height="16">', " lx-fic-logo"
+        else:
+            visual, cls = ic(icon), ""
+        feats += '<li><span class="lx-fic%s">%s</span><span class="lx-ft"><b>%s</b><small>%s</small></span></li>' % (cls, visual, lab, sub)
     hero = ('<section class="lx-hero"><img class="lx-bg" src="/static/hero.jpg" alt="" width="1280" height="549" fetchpriority="high">'
             '<span class="lx-veil"></span><div class="lx-hero-in">'
             '<span class="lx-kick">حجز الملاعب أونلاين</span>'
