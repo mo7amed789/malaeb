@@ -53,7 +53,7 @@ def pw_problem(p, username=""):
 
 
 # ---------------------------------------------------------------- database
-DEFAULTS = {"open_h": "12", "close_h": "24", "slot_min": "60", "hold_min": "30", "evening_from": "18", "platform_fee": "10",
+DEFAULTS = {"open_h": "8", "close_h": "26", "slot_min": "60", "hold_min": "30", "evening_from": "18", "platform_fee": "10",
             "instapay_handle": "", "instapay_note": "", "confirm_by": "platform", "refund_hours": "3"}
 TEXT_KEYS = ('instapay_handle', 'instapay_note', 'confirm_by')
 def db():
@@ -81,12 +81,23 @@ def init():
         create table if not exists audit(id integer primary key,ts text,ip text,event text,detail text,username text);
         create table if not exists refunds(id integer primary key,booking_id int,amount int,reason text,created text,status text default 'pending',done_at text);
         create table if not exists attempts(username text primary key,fails int default 0,locked_until text,last text);
-        create table if not exists pitches(id integer primary key,owner_id int,name text,size text,price integer,evening_price integer default 0,active integer default 1,fee_override integer);
+        create table if not exists pitches(id integer primary key,owner_id int,name text,size text,price integer,evening_price integer default 0,active integer default 1,fee_override integer,open_h integer,close_h integer,slot_min integer);
         create table if not exists settlements(id integer primary key,owner_id int,period_start text,period_end text,owed int,paid int default 0,paid_at text,created text,gross int,deductions int default 0);
         create table if not exists bookings(id integer primary key,pitch_id int,day text,start_min int,end_min int,name text,phone text,
           amount int,status text,held_until text,pay_ref text,created text,owner_id int,gateway_fee int,platform_cut int,owner_cut int,settlement_id int,paid_total int,transfer_ref text,pay_note text,confirmed_by text,confirmed_at text,submitted_at text,reject_reason text,token text,cancelled_by text,cancelled_at text,adj_settlement_id int,customer_id int);
         create unique index if not exists uq_active_slot on bookings(pitch_id,day,start_min) where status in('held','awaiting','confirmed');
         create unique index if not exists uq_token on bookings(token) where token is not null;""")
+        cols = {r[1] for r in c.execute("pragma table_info(pitches)")}
+        for col in ("open_h", "close_h", "slot_min"):
+            if col not in cols: c.execute("alter table pitches add column %s integer" % col)
+        oldset = {r['k']: r['v'] for r in c.execute("select * from settings")}
+        if "schema_v" not in oldset:
+            # one-time migration of an existing install: every existing pitch keeps the hours it has today (stored explicitly);
+            # the platform hours then become the defaults offered for NEW pitches.
+            if "open_h" in oldset and "close_h" in oldset:
+                c.execute("update pitches set open_h=?,close_h=?,slot_min=? where open_h is null or close_h is null or slot_min is null", (int(oldset["open_h"]), int(oldset["close_h"]), int(oldset.get("slot_min", 60))))
+                c.execute("update settings set v='8' where k='open_h'"); c.execute("update settings set v='26' where k='close_h'")
+            c.execute("insert or ignore into settings values('schema_v','2')")
         for k, v in DEFAULTS.items(): c.execute("insert or ignore into settings values(?,?)", (k, v))
         if os.environ.get("MALAEB_DEMO") == "1": seed_demo(c)
         c.close()
@@ -168,7 +179,29 @@ def eg(c):  # piasters -> text
     c = c or 0; return "{:,}".format(c // 100) if c % 100 == 0 else "{:,}.{:02d}".format(c // 100, c % 100)
 def neg(c): return '<span class="ltr">-%s</span>' % eg(c)
 def dl(day): return '<span class="ltr">%s</span>' % day
-def when(day, m): return '%s %s' % (dl(day), hm(m))
+def real_day(day, m): return dt.date.fromisoformat(str(day)) + dt.timedelta(days=m // 1440)
+def when(day, m):
+    r = real_day(day, m); return '%s %s%s' % (dl(r), hm(m), (' <small>(ليلة %s)</small>' % dname(dt.date.fromisoformat(str(day)))) if m >= 1440 else '')
+def hmx(m):
+    if m == 1440: return hm(m) + " (منتصف الليل)"
+    return hm(m) + (" (اليوم التالي)" if m > 1440 else "")
+def day_text(day, m):
+    r = real_day(day, m); t = '%s · %s' % (dl(r), dname(r))
+    return t + (' <small>(ضمن حجوزات ليلة %s)</small>' % dname(dt.date.fromisoformat(str(day)))) if m >= 1440 else t
+def end_text(a, b): return hm(b) if a >= 1440 else hmx(b)
+def span_html(day, a, b): return '%s · من %s إلى %s' % (day_text(day, a), hm(a), end_text(a, b))
+def pitch_hours(p, s):
+    o = p['open_h'] if p['open_h'] is not None else s['open_h']; cl = p['close_h'] if p['close_h'] is not None else s['close_h']
+    return int(o), int(cl)
+def pitch_slot(p, s): return int(p['slot_min']) if p['slot_min'] else int(s['slot_min'])
+def biz_lo(c, s):
+    extra = 0
+    for p in c.execute("select open_h,close_h,slot_min from pitches where active=1"): extra = max(extra, pitch_hours(p, s)[1] - 24)
+    return (now() - dt.timedelta(hours=extra)).date()
+def check_hours(o, cl, sm):
+    if not (0 <= o <= 23 and 1 <= cl <= 27 and cl > o): raise Bad("ساعة الإغلاق لازم تكون بعد الفتح (لحد 3 الفجر اليوم التالي).", 400, "invalid_input", "hours")
+    if cl * 60 - o * 60 < sm: raise Bad("مدة العمل لازم تكفي لموعد واحد على الأقل.", 400, "invalid_input", "hours")
+    if cl > 24 and o < cl - 24: raise Bad("لو الإغلاق بعد منتصف الليل، الفتح لازم يكون بعد ساعة الإغلاق بتاعة الليلة اللي فاتت (مواعيد اليومين ماينفعش تتداخل).", 400, "invalid_input", "hours overlap")
 def ref(r): return '<span class="ltr">%s</span>' % E(r)
 def h12(h, m=0, s=None):
     suffix = "ص" if h < 12 else "م"
@@ -181,23 +214,30 @@ def dtime(value, secs=False):
     except (TypeError, ValueError):
         return E(str(value))
     return '%s %s' % (dl(dv.strftime('%Y-%m-%d')), h12(dv.hour, dv.minute, dv.second) if secs else h12(dv.hour, dv.minute))
-def hour_opts(value, lo=0, hi=23):
+def hour_label(h):
+    if h == 0: return "12:00 ص (منتصف الليل)"
+    if h == 12: return "12:00 م (الظهر)"
+    if h == 24: return "12:00 ص (منتصف الليل · نهاية اليوم)"
+    if h > 24: return "%s (اليوم التالي)" % h12(h - 24, 0)
+    return h12(h, 0)
+def hour_opts(value, lo=0, hi=23, none_label=None):
     v0 = int(value)
-    return ''.join('<option value="%d"%s>%s</option>' % (v, ' selected' if v == v0 else '', h12(v % 24, 0)) for v in range(lo, hi + 1))
+    o = ''.join('<option value="%d"%s>%s</option>' % (v, ' selected' if v == v0 else '', hour_label(v)) for v in range(lo, hi + 1))
+    return o + (('<option value="24"%s>%s</option>' % (' selected' if v0 == 24 else '', none_label)) if none_label else "")
 DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 def dname(d): return DAYS[d.weekday()]
 def week_start(d): return d - dt.timedelta(days=(d.weekday() - 5) % 7)  # Saturday
 def price(p, s, start):
-    v = p['evening_price'] if p['evening_price'] and start >= s['evening_from'] * 60 else p['price']
+    v = p['evening_price'] if p['evening_price'] and s['evening_from'] < 24 and start >= s['evening_from'] * 60 else p['price']
     return str(v)
 def busy(c, pid, day, a, b):
     return c.execute("select 1 from bookings where pitch_id=? and day=? and status in('held','awaiting','confirmed') and start_min<? and end_min>?", (pid, day, b, a)).fetchone() is not None
 def slot_start(b): return dt.datetime.combine(dt.date.fromisoformat(b['day']), dt.time()) + dt.timedelta(minutes=b['start_min'])
 def refund_state(b, s):
     st = slot_start(b); cutoff = st - dt.timedelta(hours=s['refund_hours']); return st, cutoff, (now() <= cutoff)
-def slot_ok(s, a):  # is `a` a real slot start on the configured grid?
-    o = s['open_h'] * 60
-    return o <= a and a + s['slot_min'] <= s['close_h'] * 60 and (a - o) % s['slot_min'] == 0
+def slot_ok(p, s, a):  # is `a` (minutes after 00:00 of the grid day, may exceed 1440) a real slot start of this pitch?
+    oh, ch = pitch_hours(p, s); o = oh * 60; sm = pitch_slot(p, s)
+    return o <= a and a + sm <= ch * 60 and (a - o) % sm == 0
 
 
 # ---------------------------------------------------------------- UI pieces
@@ -370,10 +410,11 @@ def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True
            '<span class="badge b-warn">قيد الدفع</span><span class="badge b-info">بانتظار التأكيد</span></div>')
     nowdt = now()
     for p in ps:
-        inner = ""; free = 0
-        m = s['open_h'] * 60
-        while m + s['slot_min'] <= s['close_h'] * 60:
-            r = c.execute("select status from bookings where pitch_id=? and day=? and status in('held','awaiting','confirmed') and start_min<? and end_min>?", (p['id'], day, m + s['slot_min'], m)).fetchone()
+        inner = ""; free = 0; sep_done = False
+        o_h, c_h = pitch_hours(p, s); m = o_h * 60; sm = pitch_slot(p, s)
+        while m + sm <= c_h * 60:
+            before = len(inner)
+            r = c.execute("select status from bookings where pitch_id=? and day=? and status in('held','awaiting','confirmed') and start_min<? and end_min>?", (p['id'], day, m + sm, m)).fetchone()
             lab = hm(m)
             start = dt.datetime.combine(dt.date.fromisoformat(day), dt.time()) + dt.timedelta(minutes=m)
             if r and r['status'] == 'confirmed':
@@ -390,13 +431,16 @@ def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True
                 cls = "slot free" + (" pick" if pick is not None and m == pick else "")
                 inner += ('<a class="%s" href="/book?pitch=%d&amp;day=%s&amp;start=%d" title="احجز من %s إلى %s" '
                           'aria-label="احجز %s بسعر %s جنيه"><span class="slot-t">%s</span><span class="slot-px">%s ج</span></a>') % (
-                    cls, p['id'], day, m, lab, hm(m + s['slot_min']), lab, price(p, s, m), lab, price(p, s, m))
+                    cls, p['id'], day, m, lab, end_text(m, m + sm), lab, price(p, s, m), lab, price(p, s, m))
             else:
                 free += 1
                 inner += '<span class="slot free"><span class="slot-t">%s</span><span class="slot-px">%s ج</span></span>' % (lab, price(p, s, m))
-            m += s['slot_min']
-        prices = [int(price(p, s, s['open_h'] * 60))]
-        if s['evening_from'] < s['close_h']: prices.append(int(price(p, s, s['evening_from'] * 60)))
+            if m >= 1440 and not sep_done and len(inner) > before:
+                rd_ = real_day(day, m)
+                inner = inner[:before] + '<span class="slot-sep">بعد منتصف الليل · %s %s</span>' % (dname(rd_), dl(rd_)) + inner[before:]; sep_done = True
+            m += sm
+        prices = [int(price(p, s, o_h * 60))]
+        if s['evening_from'] < 24 and s['evening_from'] < c_h: prices.append(int(price(p, s, s['evening_from'] * 60)))
         sub = E(p['size']) + ((" · " + E(p['oname'])) if public_view else "") + (" · يبدأ من %d ج" % min(prices))
         tag = ('<span class="p-tag">%d موعد متاح</span>' % free) if free else '<span class="p-tag off">لا مواعيد متاحة</span>'
         head = ('<div class="ph"><span class="p-ic">%s</span><div class="p-meta"><h3>%s</h3>'
@@ -407,7 +451,7 @@ def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True
 
 
 def cancel_card(c, b, s):
-    head = '<dl class="kv"><dt>الملعب</dt><dd>%s</dd><dt>الموعد</dt><dd>%s · من %s إلى %s</dd><dt>مرجع الحجز</dt><dd>%s</dd></dl>' % (E(b['pn']), dl(b['day']), hm(b['start_min']), hm(b['end_min']), ref(b['pay_ref']))
+    head = '<dl class="kv"><dt>الملعب</dt><dd>%s</dd><dt>الموعد</dt><dd>%s</dd><dt>مرجع الحجز</dt><dd>%s</dd></dl>' % (E(b['pn']), span_html(b['day'], b['start_min'], b['end_min']), ref(b['pay_ref']))
     tk = E(b['token'])
     if b['status'] == 'cancelled':
         r = c.execute("select * from refunds where booking_id=?", (b['id'],)).fetchone()

@@ -194,7 +194,7 @@ select{appearance:none;-webkit-appearance:none;padding-inline-end:34px;cursor:po
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .row.end{justify-content:flex-end}
 .row input:not([type=checkbox]):not([type=radio]),.row select{flex:1 1 150px;width:auto}
-.pform{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px 14px;align-items:end}
+.pform{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 14px;align-items:end}
 .pform .fld{margin-bottom:0}
 .pform label.row{display:flex;align-items:center;gap:8px;min-height:38px;margin:0;font-size:13px;font-weight:500}
 
@@ -711,3 +711,7 @@ body.pub-home{background:#f2f6fb}
   .lx-promo-art{display:none}
   .lx-card-t h3{font-size:17px}
 }
+
+/* after-midnight divider inside a day grid */
+.slots .slot-sep{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-size:12px;font-weight:600;color:var(--muted,#64748b);padding:4px 2px}
+.slots .slot-sep::before,.slots .slot-sep::after{content:"";flex:1;height:1px;background:var(--line,#e2e8f0)}

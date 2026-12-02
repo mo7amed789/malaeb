@@ -12,7 +12,7 @@ FIELDS = {"/login": {"username", "password"}, "/setup": {"username", "password",
           "/account/password": {"current", "new", "confirm"}, "/hold": {"pitch", "day", "start", "name", "phone"},
           "/pay/submit": {"t", "transfer_ref", "note"}, "/cancel/confirm": {"t"}, "/admin/confirm": {"id"}, "/admin/reject": {"id", "reason"},
           "/admin/cancel": {"id", "day"}, "/admin/hours": {"open_h", "close_h", "slot_min", "evening_from", "hold_min", "platform_fee", "instapay_handle", "instapay_note", "refund_hours"},
-          "/admin/pitch": {"id", "owner_id", "name", "size", "price", "evening_price", "fee_override", "active"},
+          "/admin/pitch": {"id", "owner_id", "name", "size", "price", "evening_price", "fee_override", "active", "open_h", "close_h", "slot_min"},
           "/platform/owner": {"name", "username"}, "/platform/ownerlogin": {"owner_id", "username"}, "/platform/resetpw": {"owner_id"},
           "/platform/refund/done": {"id"}, "/platform/settle": {"owner_id", "day"}}
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{12,40}")
@@ -38,12 +38,16 @@ BALL = ('<svg class="ball" viewBox="0 0 24 24" aria-hidden="true">'
         'stroke="currentColor" stroke-width=".9" stroke-linecap="round" opacity=".55" fill="none"/></svg>')
 
 
-def home_page(c, s, d, pick, g, today):
+def home_page(c, s, d, pick, g, today, lo_day=None):
+    lo_day = lo_day or today
     ps = c.execute("select p.*,o.name oname from pitches p join owners o on o.id=p.owner_id "
                    "where p.active=1 and p.price>0 order by p.id").fetchall()
-    m0 = s['open_h'] * 60
-    opts = "".join('<option value="%d"%s>%s</option>' % (m, ' selected' if pick == m else '', hm(m))
-                   for m in range(m0, s['close_h'] * 60, s['slot_min']))
+    starts = set()
+    for p_ in ps:
+        o_, c_ = pitch_hours(p_, s); m_ = o_ * 60
+        sm_ = pitch_slot(p_, s)
+        while m_ + sm_ <= c_ * 60: starts.add(m_); m_ += sm_
+    opts = "".join('<option value="%d"%s>%s</option>' % (m, ' selected' if pick == m else '', hm(m) + (" · بعد منتصف الليل" if m >= 1440 else "")) for m in sorted(starts))
     feats = ""
     for icon, lab, sub in (("bolt", "حجز فوري", "من غير مكالمات"), ("wallet", "دفع عبر InstaPay", "تحويل مباشر وآمن"),
                            ("check", "تأكيد بعد التحويل", "بنراجع ونأكد بسرعة"),
@@ -59,19 +63,20 @@ def home_page(c, s, d, pick, g, today):
             '<div class="lx-f"><span class="lx-l">اختار الوقت</span><select name="time"><option value="">كل المواعيد</option>%s</select></div>'
             '<button class="lx-go">%s<span>ابحث</span></button></form>'
             '<ul class="lx-feats">%s</ul></div></section>') % (
-        d, today, today + dt.timedelta(BOOK_AHEAD_DAYS), opts, ic("search"), feats)
+        d, lo_day, today + dt.timedelta(BOOK_AHEAD_DAYS), opts, ic("search"), feats)
 
     cards = ""
     nowdt = now()
     for i, p in enumerate(ps):
+        o_h, c_h = pitch_hours(p, s); m0 = o_h * 60; sm = pitch_slot(p, s)
         lo = int(price(p, s, m0))
-        if s['evening_from'] < s['close_h']: lo = min(lo, int(price(p, s, s['evening_from'] * 60)))
+        if s['evening_from'] < 24 and s['evening_from'] < c_h: lo = min(lo, int(price(p, s, s['evening_from'] * 60)))
         m = m0; free_n = 0
-        while m + s['slot_min'] <= s['close_h'] * 60:
+        while m + sm <= c_h * 60:
             busy = c.execute("select 1 from bookings where pitch_id=? and day=? and status in('held','awaiting','confirmed') "
-                             "and start_min<? and end_min>?", (p['id'], str(d), m + s['slot_min'], m)).fetchone()
+                             "and start_min<? and end_min>?", (p['id'], str(d), m + sm, m)).fetchone()
             if not busy and dt.datetime.combine(d, dt.time()) + dt.timedelta(minutes=m) > nowdt: free_n += 1
-            m += s['slot_min']
+            m += sm
         daylab = "النهارده" if d == today else dname(d)
         av = ("<b>%d</b> موعد متاح %s" % (free_n, daylab)) if free_n else "مفيش مواعيد فاضلة %s" % daylab
         cards += ('<article class="lx-card"><a class="lx-card-img" href="#slots" aria-hidden="true" tabindex="-1">'
@@ -81,7 +86,7 @@ def home_page(c, s, d, pick, g, today):
                   '<p class="lx-card-free">%s</p><div class="lx-card-f">'
                   '<span class="lx-price">من <b>%d</b> ج<small> / ساعة</small></span>'
                   '<a class="lx-btn" href="#slots">احجز الآن</a></div></div></article>') % (
-            (i % 2) + 1, E(p['name']), E(p['size']), E(p['oname']), hm(m0), hm(s['close_h'] * 60), av, lo)
+            (i % 2) + 1, E(p['name']), E(p['size']), E(p['oname']), hm(m0), hmx(c_h * 60), av, lo)
     pitches = ('' if not cards else ('<section class="lx-sec" id="pitches"><div class="lx-sh">'
                '<span class="lx-eyebrow">ملاعبنا</span><h2>اختار ملعبك</h2>'
                '<p class="lx-sec-p">ملاعب معتمدة بأسعار واضحة — كل الأسعار لساعة كاملة.</p></div>'
@@ -89,12 +94,12 @@ def home_page(c, s, d, pick, g, today):
 
     if pick is not None:
         note = (                '<div class="lx-sres">نتايج البحث: <b>%s</b> %s · الساعة <b>%s</b>'
-                '<a href="/?day=%s">مسح الفلتر</a></div>') % (dname(d), dl(d), hm(pick), d)
+                '<a href="/?day=%s">مسح الفلتر</a></div>') % (dname(d), dl(d), hmx(pick), d)
     else:
         note = '<p class="lx-sec-p">اختار الموعد اللي يناسبك — الموعد بيتحجز لك طول ما إنت بتدفع.</p>'
     slots = ('<section class="lx-sec" id="slots"><div class="lx-sh"><span class="lx-eyebrow">المواعيد</span>'
              '<h2>اختار يومك وموعدك</h2>%s</div>') % note
-    slots += daynav(str(d), "/", today, today + dt.timedelta(BOOK_AHEAD_DAYS))
+    slots += daynav(str(d), "/", lo_day, today + dt.timedelta(BOOK_AHEAD_DAYS))
     if g is None:
         slots += '<div class="card">%s</div>' % empty("pitch", "لا توجد ملاعب متاحة للحجز دلوقتي", "جرّب تاني بعد شوية.")
     else:
@@ -127,7 +132,7 @@ def book_form(c, s, p, d, a, errs=(), name="", phone=""):
             '<dl class="kv"><dt>اليوم</dt><dd>%s</dd><dt>المواعيد</dt><dd>من %s إلى %s</dd></dl>'
             '<div class="price-panel"><span>سعر الحجز</span><strong>%s <small>ج</small></strong></div>%s'
             '<p class="muted small">الموعد هيتحجز لك مؤقتاً %d دقيقة لحد ما تدفع.</p></div>') % (
-        ic("pitch"), E(p['name']), E(p['size']), e, dl(d), hm(a), hm(a + s['slot_min']), price_text,
+        ic("pitch"), E(p['name']), E(p['size']), e, day_text(d, a), hm(a), end_text(a, a + pitch_slot(p, s)), price_text,
         form("/hold", '<input type="hidden" name="pitch" value="%d"><input type="hidden" name="day" value="%s"><input type="hidden" name="start" value="%d">' % (p['id'], d, a)
              + fld("الاسم", '<input name="name" value="%s" maxlength="50" required autocomplete="name">' % E(name))
              + fld("رقم الموبايل", '<input name="phone" value="%s" maxlength="20" inputmode="tel" dir="ltr" placeholder="01XXXXXXXXX" required autocomplete="tel">' % E(phone), "رقم مصري: 010 / 011 / 012 / 015")
@@ -137,7 +142,7 @@ def book_form(c, s, p, d, a, errs=(), name="", phone=""):
 
 
 def pay_page(c, s, b, err="", base=""):
-    pn = E(b['pn']); head = '<dl class="kv"><dt>الملعب</dt><dd>%s</dd><dt>الموعد</dt><dd>%s · من %s إلى %s</dd><dt>المبلغ</dt><dd>%s جنيه</dd><dt>مرجع الحجز</dt><dd>%s</dd></dl>' % (pn, dl(b['day']), hm(b['start_min']), hm(b['end_min']), eg(b['paid_total']), ref(b['pay_ref']))
+    pn = E(b['pn']); head = '<dl class="kv"><dt>الملعب</dt><dd>%s</dd><dt>الموعد</dt><dd>%s</dd><dt>المبلغ</dt><dd>%s جنيه</dd><dt>مرجع الحجز</dt><dd>%s</dd></dl>' % (pn, span_html(b['day'], b['start_min'], b['end_min']), eg(b['paid_total']), ref(b['pay_ref']))
     if base:
         link = base + "/pay?t=" + b['token']
         head += ('<div class="save-link"><span>احفظ رابط الحجز للرجوع إليه أو للإلغاء</span><div class="row">'
@@ -286,11 +291,11 @@ class H(BaseHTTPRequestHandler):
             return self.out(data, 200, None, STATIC[n], "public, max-age=300")
         if path == "/":
             d = to_day(q["day"]) if q.get("day") else today
-            d = min(max(d, today), today + dt.timedelta(BOOK_AHEAD_DAYS))
+            lo_day = biz_lo(c, s); d = min(max(d, lo_day), today + dt.timedelta(BOOK_AHEAD_DAYS))
             tv = (q.get("time") or "").strip()
-            pick = int(tv) if tv.isdigit() and 0 <= int(tv) < 1440 else None
+            pick = int(tv) if tv.isdigit() and 0 <= int(tv) < 2000 else None
             g = slots_html(c, str(d), s, None, True, pick, False)
-            body = home_page(c, s, d, pick, g, today)
+            body = home_page(c, s, d, pick, g, today, lo_day)
             nav = '<a href="#slots">المواعيد</a><a href="#pitches">ملاعبنا</a><a href="#faq">الأسئلة الشائعة</a>'
             return self.out(public(body, "احجز ملعبك", "full", "pub-home", nav))
         if path == "/book":
@@ -348,7 +353,7 @@ class H(BaseHTTPRequestHandler):
         pl = own is None; w = " and p.owner_id=?" if own else ""; pr = (own,) if own else ()
         td = self.agg(c, own, today, today); ws = week_start(today); wk = self.agg(c, own, ws, ws + dt.timedelta(6))
         npit = c.execute("select count(*) from pitches p where active=1" + w, pr).fetchone()[0]
-        nslots = max((s['close_h'] * 60 - s['open_h'] * 60) // max(s['slot_min'], 1), 0) * npit
+        nslots = sum(max((pitch_hours(p_, s)[1] - pitch_hours(p_, s)[0]) * 60 // max(pitch_slot(p_, s), 1), 0) for p_ in c.execute("select open_h,close_h,slot_min from pitches p where active=1" + w, pr))
         occ = c.execute("select count(*) from bookings b join pitches p on p.id=b.pitch_id where b.day=? and b.status in('confirmed','awaiting','held')" + w, (str(today),) + pr).fetchone()[0]
         aw = c.execute("select count(*) n,min(coalesce(b.submitted_at,b.created)) o from bookings b join pitches p on p.id=b.pitch_id where b.status='awaiting'" + w, pr).fetchone()
         stats = '<div class="stats">'
@@ -397,7 +402,7 @@ class H(BaseHTTPRequestHandler):
         chart = '<div class="card"><h3>إيراد الأسبوع (جنيه)</h3><svg class="chart" viewBox="0 0 392 156" width="100%%" role="img" aria-label="إيراد الأسبوع">%s</svg></div>' % bars
         # today's schedule
         rows = c.execute("select b.*,p.name pn from bookings b join pitches p on p.id=b.pitch_id where b.day=? and b.status in('confirmed','awaiting')" + w + " order by b.start_min,p.name", (str(today),) + pr).fetchall()
-        sched = tbl(["الوقت", "الملعب", "العميل", "الحالة"], ['<tr><td class="num">%s</td><td>%s</td><td>%s<div class="muted small"><a class="ltr" href="tel:%s">%s</a></div></td><td>%s</td></tr>' % (hm(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), E(r['phone']), badge(r['status'])) for r in rows],
+        sched = tbl(["الوقت", "الملعب", "العميل", "الحالة"], ['<tr><td class="num">%s</td><td>%s</td><td>%s<div class="muted small"><a class="ltr" href="tel:%s">%s</a></div></td><td>%s</td></tr>' % (hmx(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), E(r['phone']), badge(r['status'])) for r in rows],
                     empty("calendar", "مفيش حجوزات النهارده", "الحجوزات المؤكدة هتظهر هنا."))
         sched = '<div class="card"><div class="card-h"><h3>جدول اليوم</h3><a class="btn btn-ghost btn-sm" href="/admin/bookings">كل الحجوزات</a></div>%s</div>' % sched
         body = onboard + stats + '<div class="cols"><div>%s%s</div><div>%s</div></div>' % (sched, chart, attn)
@@ -415,7 +420,7 @@ class H(BaseHTTPRequestHandler):
             sh = (r['platform_cut'] if pl else r['owner_cut']) if r['status'] == 'confirmed' else None
             act = form("/admin/cancel", '<input type="hidden" name="id" value="%d"><input type="hidden" name="day" value="%s"><button class="btn btn-danger btn-sm">إلغاء + استرداد</button>' % (r['id'], day), "إلغاء الحجز واسترداد المبلغ كامل للعميل؟") if r['status'] == 'confirmed' else ""
             trs.append('<tr><td class="num"><a href="/admin/booking?id=%d">%s</a></td><td>%s</td><td>%s<div class="muted small"><a class="ltr" href="tel:%s">%s</a></div></td><td class="n">%s</td><td class="n">%s</td><td>%s</td><td>%s</td></tr>' % (
-                r['id'], hm(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), E(r['phone']), eg(r['paid_total']), eg(sh) if sh is not None else "", badge(r['status']), act))
+                r['id'], hmx(r['start_min']), E(r['pn']), E(r['name']), E(r['phone']), E(r['phone']), eg(r['paid_total']), eg(sh) if sh is not None else "", badge(r['status']), act))
         t = tbl(["الوقت", "الملعب", "العميل", "المبلغ", "نصيب المنصة" if pl else "حصتك", "الحالة", ""], trs, empty("calendar", "لا حجوزات في اليوم ده", "أول ما حد يحجز هتلاقيه هنا."))
         g = slots_html(c, day, s, own, False)
         body = daynav(day, "/admin/bookings") + stats + '<div class="card"><h3>الحجوزات</h3>%s</div>' % t + ('<div class="card-h"><h2>خريطة المواعيد</h2></div>' + g if g else "")
@@ -448,7 +453,7 @@ class H(BaseHTTPRequestHandler):
             if b: audit(c, self.ip(), "idor_attempt", "booking %d" % bid, _tl.who)
             raise Bad("غير موجود.", 404)
         rf = c.execute("select * from refunds where booking_id=?", (bid,)).fetchone()
-        kv = [("الملعب", E(b['pn'])), ("المالك", E(b['oname'])), ("الموعد", "%s · من %s إلى %s" % (dl(b['day']), hm(b['start_min']), hm(b['end_min']))), ("العميل", E(b['name'])), ("الموبايل", '<a class="ltr" href="tel:%s">%s</a>' % (E(b['phone']), E(b['phone']))), ("المرجع", '<span class="ltr">%s</span>' % E(b['pay_ref'])), ("الحالة", badge(b['status']))]
+        kv = [("الملعب", E(b['pn'])), ("المالك", E(b['oname'])), ("الموعد", span_html(b['day'], b['start_min'], b['end_min'])), ("العميل", E(b['name'])), ("الموبايل", '<a class="ltr" href="tel:%s">%s</a>' % (E(b['phone']), E(b['phone']))), ("المرجع", '<span class="ltr">%s</span>' % E(b['pay_ref'])), ("الحالة", badge(b['status']))]
         if b['transfer_ref']: kv.append(("مرجع التحويل", '<span class="ltr">%s</span>' % E(b['transfer_ref'])))
         if b['reject_reason']: kv.append(("سبب الرفض", E(b['reject_reason'])))
         if rf: kv.append(("الاسترداد", "%s ج (%s)" % (eg(rf['amount']), "اتحوّل" if rf['status'] == 'done' else "مستني التحويل")))
@@ -470,28 +475,29 @@ class H(BaseHTTPRequestHandler):
         if pl:
             def num(n, lo, hi, v, extra=""): return '<input type="number" name="%s" value="%s" min="%d" max="%d" required %s>' % (n, v, lo, hi, extra)
             out += '<div class="card"><h3>إعدادات المنصة</h3>' + form("/admin/hours",
-                '<div class="grid2">' + fld("ساعة الفتح", '<select name="open_h">%s</select>' % hour_opts(s['open_h'], 0, 23)) + fld("ساعة الإغلاق", '<select name="close_h">%s</select>' % hour_opts(s['close_h'], 1, 24), "12:00 ص = منتصف الليل")
-                + fld("مدة الحجز (دقيقة)", '<select name="slot_min">%s</select>' % "".join('<option %s>%d</option>' % ('selected' if s['slot_min'] == v else '', v) for v in (30, 60, 90, 120)))
-                + fld("السعر المسائي من الساعة", '<select name="evening_from">%s</select>' % hour_opts(s['evening_from'], 0, 24))
+                '<div class="grid2">' + fld("ساعة الفتح (الافتراضية للملاعب الجديدة)", '<select name="open_h">%s</select>' % hour_opts(s['open_h'], 0, 23), "كل ملعب ليه مواعيده الخاصة، دي بس القيمة المقترحة عند إضافة ملعب.") + fld("ساعة الإغلاق (الافتراضية للملاعب الجديدة)", '<select name="close_h">%s</select>' % hour_opts(s['close_h'], 1, 27), "ممكن تقفل لحد 3 الفجر اليوم التالي.")
+                + fld("مدة الحجز الافتراضية للملاعب الجديدة (دقيقة)", '<select name="slot_min">%s</select>' % "".join('<option %s>%d</option>' % ('selected' if s['slot_min'] == v else '', v) for v in (30, 60, 90, 120)))
+                + fld("السعر المسائي من الساعة", '<select name="evening_from">%s</select>' % hour_opts(s['evening_from'], 0, 23, "بدون سعر مسائي"), "أي موعد يبدأ من الساعة دي (وبعد منتصف الليل كمان) بيتحسب بسعر المساء.")
                 + fld("مهلة الدفع (دقيقة)", num("hold_min", 1, 240, s['hold_min']), "المدة اللي الموعد بيفضل محجوز فيها للعميل عشان يحوّل ويكتب المرجع. بعد إرسال المرجع الموعد بيفضل محجوز لحد ما يتأكد أو يترفض.")
                 + fld("مهلة الاسترداد (ساعات قبل الموعد)", num("refund_hours", 0, 72, s['refund_hours']), "لو العميل لغى قبل بداية الحجز بالمدة دي أو أكتر، بياخد فلوسه كاملة. بعدها الموعد بيرجع متاح من غير استرداد. لو المالك أو المنصة هي اللي لغت، الاسترداد دايماً كامل.")
                 + fld("عمولة المنصة لكل حجز (ج)", num("platform_fee", 0, 10000, s['platform_fee']), "مبلغ ثابت. ممكن تغيّره لملعب معيّن من جدول الملاعب تحت.")
                 + fld("رقم أو عنوان InstaPay", '<input name="instapay_handle" value="%s" maxlength="40" dir="ltr">' % E(s['instapay_handle']), "اللي بيظهر للعملاء للتحويل.")
                 + fld("تعليمات الدفع (اختياري)", '<input name="instapay_note" value="%s" maxlength="200">' % E(s['instapay_note'])) + '</div><p class="muted small">تأكيد استلام التحويلات من المنصة فقط.</p><button class="btn">حفظ الإعدادات</button>') + '</div>'
         else:
-            out += '<div class="card"><h3>إعدادات المنصة (للعلم)</h3><p class="muted">مواعيد العمل من %s إلى %s، مدة الحجز %d دقيقة، السعر المسائي من %s. عمولة المنصة الافتراضية %d جنيه لكل حجز.</p></div>' % (h12(s['open_h'], 0), h12(s['close_h'] % 24, 0), s['slot_min'], h12(s['evening_from'] % 24, 0), s['platform_fee'])
+            out += '<div class="card"><h3>إعدادات المنصة (للعلم)</h3><p class="muted">مدة الحجز %d دقيقة، السعر المسائي من %s. عمولة المنصة الافتراضية %d جنيه لكل حجز. مواعيد العمل وأسعار كل ملعب بتحددها أنت من النماذج تحت.</p></div>' % (s['slot_min'], hour_label(s['evening_from']) if s['evening_from'] < 24 else "غير مفعّل", s['platform_fee'])
         forms = ""
         for p in ps:
             fo = fld("عمولة المنصة (ج)", '<input type="number" name="fee_override" value="%s" min="0" max="10000" placeholder="الافتراضي %d">' % ("" if p['fee_override'] is None else p['fee_override'], s['platform_fee']), "فاضي = الافتراضي") if pl else ""
             forms += '<div class="card flat">%s</div>' % form("/admin/pitch", '<input type="hidden" name="id" value="%d"><div class="card-h"><h3>%s</h3><span class="muted small">%s</span></div><div class="pform">%s%s%s%s%s</div><div class="row">%s<button class="btn btn-sm">حفظ</button></div>' % (
                 p['id'], E(p['name']), E(p['oname']) if pl else "", fld("الاسم", '<input name="name" value="%s" maxlength="40" required>' % E(p['name'])), fld("الحجم", '<input name="size" value="%s" maxlength="20">' % E(p['size'])),
-                fld("السعر العادي (ج)", '<input type="number" name="price" value="%d" min="0" max="100000" required>' % p['price']), fld("سعر المساء (ج)", '<input type="number" name="evening_price" value="%d" min="0" max="100000">' % p['evening_price']) + fo, "",
+                fld("السعر العادي (ج)", '<input type="number" name="price" value="%d" min="0" max="100000" required>' % p['price']), fld("سعر المساء (ج)", '<input type="number" name="evening_price" value="%d" min="0" max="100000">' % p['evening_price']) + fo, fld("بيفتح من", '<select name="open_h">%s</select>' % hour_opts(pitch_hours(p, s)[0], 0, 23)) + fld("بيقفل عند", '<select name="close_h">%s</select>' % hour_opts(pitch_hours(p, s)[1], 1, 27)) + fld("مدة الحجز (دقيقة)", '<select name="slot_min">%s</select>' % "".join('<option %s>%d</option>' % ('selected' if v == pitch_slot(p, s) else '', v) for v in (30, 60, 90, 120))),
                 '<label class="row"><input type="checkbox" name="active" %s> يعمل (ظاهر للحجز)</label>' % ('checked' if p['active'] else "")))
         if not ps: forms = empty("pitch", "لسه مفيش ملاعب", "أضف الملعب من النموذج تحت وحدد السعر والحجم.")
         if pl and not ow: add = '<div class="card">%s</div>' % empty("users", "أضف المالك الأول", "كل ملعب لازم يتبع مالك.", '<a class="btn" href="/platform/owners">إضافة مالك</a>')
         else:
             sel = fld("المالك", '<select name="owner_id">%s</select>' % "".join('<option value="%d">%s</option>' % (o['id'], E(o['name'])) for o in ow)) if pl else ""
-            add = '<div class="card"><h3>إضافة ملعب</h3>%s</div>' % form("/admin/pitch", '<div class="pform">%s%s%s%s%s</div><input type="hidden" name="active" value="on"><button class="btn">إضافة الملعب</button>' % (sel, fld("الاسم", '<input name="name" maxlength="40" required>'), fld("الحجم", '<input name="size" maxlength="20" placeholder="خماسي / سباعي">'), fld("السعر العادي (ج)", '<input type="number" name="price" min="1" max="100000" required>'), fld("سعر المساء (ج)", '<input type="number" name="evening_price" min="0" max="100000">')))
+            hrs_new = fld("بيفتح من", '<select name="open_h">%s</select>' % hour_opts(s['open_h'], 0, 23)) + fld("بيقفل عند", '<select name="close_h">%s</select>' % hour_opts(s['close_h'], 1, 27)) + fld("مدة الحجز (دقيقة)", '<select name="slot_min">%s</select>' % "".join('<option %s>%d</option>' % ('selected' if v == s['slot_min'] else '', v) for v in (30, 60, 90, 120)))
+            add = '<div class="card"><h3>إضافة ملعب</h3>%s</div>' % form("/admin/pitch", '<div class="pform">%s%s%s%s%s%s</div><input type="hidden" name="active" value="on"><button class="btn">إضافة الملعب</button>' % (sel, fld("الاسم", '<input name="name" maxlength="40" required>'), fld("الحجم", '<input name="size" maxlength="20" placeholder="خماسي / سباعي">'), fld("السعر العادي (ج)", '<input type="number" name="price" min="1" max="100000" required>'), fld("سعر المساء (ج)", '<input type="number" name="evening_price" min="0" max="100000">'), hrs_new))
         out += '<div class="card"><h3>الملاعب</h3>%s</div>%s' % (forms, add)
         return self.out(shell("الإعدادات" if pl else "ملاعبي وأسعارها", out, "/admin/settings"))
 
@@ -669,13 +675,13 @@ class H(BaseHTTPRequestHandler):
         try:
             if c.execute("select count(*) from bookings where phone=? and status in('held','awaiting')", (phone,)).fetchone()[0] >= 3:
                 c.execute("rollback"); raise Bad("عندك حجوزات كتير لسه ماتأكدتش. كمّل الدفع أو استنى انتهاء المهلة.", 429, "phone_hold_limit")
-            if busy(c, p['id'], str(d), a, a + s['slot_min']):
+            if busy(c, p['id'], str(d), a, a + pitch_slot(p, s)):
                 c.execute("rollback"); return self.out(public('<div class="card"><h2>الموعد اتحجز</h2><p>الموعد ده اتحجز أو قيد الدفع من شخص تاني.</p><a class="btn" href="/?day=%s">اختار موعد تاني</a></div>' % d, "حجز", "narrow"), 409)
             amt = int(price(p, s, a)) * 100; fee = min((p['fee_override'] if p['fee_override'] is not None else s['platform_fee']) * 100, amt)
             c.execute("insert or ignore into customers(phone,name,created) values(?,?,?)", (phone, name, str(now()))); cid = c.execute("select id from customers where phone=?", (phone,)).fetchone()[0]
             tok = secrets.token_urlsafe(18)
             cur = c.execute("insert into bookings(pitch_id,day,start_min,end_min,name,phone,amount,status,held_until,created,owner_id,gateway_fee,platform_cut,owner_cut,paid_total,token,customer_id) values(?,?,?,?,?,?,?,'held',?,?,?,0,?,?,?,?,?)",
-                            (p['id'], str(d), a, a + s['slot_min'], name, phone, amt, str(now() + dt.timedelta(minutes=s['hold_min'])), str(now()), p['owner_id'], fee, amt - fee, amt, tok, cid))
+                            (p['id'], str(d), a, a + pitch_slot(p, s), name, phone, amt, str(now() + dt.timedelta(minutes=s['hold_min'])), str(now()), p['owner_id'], fee, amt - fee, amt, tok, cid))
             c.execute("update bookings set pay_ref=? where id=?", ("MLB-%04d" % cur.lastrowid, cur.lastrowid)); c.execute("commit")
         except sqlite3.IntegrityError:
             c.execute("rollback"); return self.out(public('<div class="card"><h2>الموعد اتحجز</h2><p>الموعد ده اتحجز من شخص تاني.</p><a class="btn" href="/?day=%s">اختار موعد تاني</a></div>' % d, "حجز", "narrow"), 409)
@@ -715,13 +721,13 @@ class H(BaseHTTPRequestHandler):
 
     def p_hours(self, c, f, who):
         self.need_platform(who); v = {}
-        for k, lo, hi, nm in (("open_h", 0, 23, "ساعة الفتح"), ("close_h", 1, 24, "ساعة الإغلاق"), ("evening_from", 0, 24, "بداية السعر المسائي"), ("hold_min", 1, 240, "مهلة الدفع"), ("refund_hours", 0, 72, "مهلة الاسترداد"), ("platform_fee", 0, 10000, "عمولة المنصة")):
+        for k, lo, hi, nm in (("open_h", 0, 23, "ساعة الفتح"), ("close_h", 1, 27, "ساعة الإغلاق"), ("evening_from", 0, 24, "بداية السعر المسائي"), ("hold_min", 1, 240, "مهلة الدفع"), ("refund_hours", 0, 72, "مهلة الاسترداد"), ("platform_fee", 0, 10000, "عمولة المنصة")):
             if k in f: v[k] = str(to_int(f[k], lo, hi, nm))
         if "slot_min" in f:
             if f["slot_min"] not in ("30", "60", "90", "120"): raise Bad("مدة الحجز غير صحيحة.", 400, "invalid_input", "slot_min")
             v["slot_min"] = f["slot_min"]
         s = S(c); o = int(v.get("open_h", s['open_h'])); cl = int(v.get("close_h", s['close_h'])); sm = int(v.get("slot_min", s['slot_min']))
-        if cl <= o or cl * 60 - o * 60 < sm: raise Bad("ساعة الإغلاق لازم تكون بعد الفتح بمدة تكفي لموعد واحد على الأقل.", 400, "invalid_input", "hours")
+        check_hours(o, cl, sm)
         if "instapay_handle" in f:
             h = clean(f["instapay_handle"], 40)
             if h is None or (h and not re.fullmatch(r"[A-Za-z0-9@._+\- ]{3,40}", h)): raise Bad("عنوان InstaPay غير صحيح.", 400, "invalid_input", "instapay_handle")
@@ -740,16 +746,25 @@ class H(BaseHTTPRequestHandler):
         price_ = to_int(f.get("price"), 0, 100000, "السعر"); ev = to_int(f.get("evening_price") or "0", 0, 100000, "سعر المساء")
         fo = to_int(f["fee_override"], 0, 10000, "العمولة") if f.get("fee_override", "").strip() else None
         active = 1 if f.get("active") else 0
+        oh = to_int(f["open_h"], 0, 23, "ساعة الفتح") if f.get("open_h", "").strip() else None
+        ch = to_int(f["close_h"], 1, 27, "ساعة الإغلاق") if f.get("close_h", "").strip() else None
+        if (oh is None) != (ch is None): raise Bad("حدد ساعة الفتح والإغلاق معاً.", 400, "invalid_input", "hours pair")
+        sv = f.get("slot_min", "").strip()
+        if sv and sv not in ("30", "60", "90", "120"): raise Bad("مدة الحجز غير صحيحة.", 400, "invalid_input", "slot_min")
+        smv = int(sv) if sv else None
         if active and price_ <= 0: raise Bad("لازم تحدد سعر للملعب اللي بيعمل.", 400, "invalid_input", "price")
         if f.get("id"):
             pid = to_int(f["id"], 1, 10 ** 9, "الملعب"); p = c.execute("select * from pitches where id=?", (pid,)).fetchone()
             if not p or (own and p['owner_id'] != own): raise Bad("غير موجود.", 404, "idor_attempt", "pitch %d" % pid)
-            if own: c.execute("update pitches set name=?,size=?,price=?,evening_price=?,active=? where id=?", (name, size, price_, ev, active, pid))
-            else: c.execute("update pitches set name=?,size=?,price=?,evening_price=?,active=?,fee_override=? where id=?", (name, size, price_, ev, active, fo, pid))
+            oh = oh if oh is not None else pitch_hours(p, s)[0]; ch = ch if ch is not None else pitch_hours(p, s)[1]; smv = smv or pitch_slot(p, s); check_hours(oh, ch, smv)
+            if own: c.execute("update pitches set name=?,size=?,price=?,evening_price=?,active=?,open_h=?,close_h=?,slot_min=? where id=?", (name, size, price_, ev, active, oh, ch, smv, pid))
+            else: c.execute("update pitches set name=?,size=?,price=?,evening_price=?,active=?,fee_override=?,open_h=?,close_h=?,slot_min=? where id=?", (name, size, price_, ev, active, fo, oh, ch, smv, pid))
         else:
             oid = own or to_int(f.get("owner_id"), 1, 10 ** 9, "المالك")
             if not c.execute("select 1 from owners where id=?", (oid,)).fetchone(): raise Bad("المالك غير موجود.", 404, "invalid_input", "owner")
-            c.execute("insert into pitches(name,size,price,evening_price,active,owner_id,fee_override) values(?,?,?,?,?,?,?)", (name, size, price_, ev, active, oid, fo))
+            if oh is None: oh, ch = s['open_h'], s['close_h']
+            smv = smv or s['slot_min']; check_hours(oh, ch, smv)
+            c.execute("insert into pitches(name,size,price,evening_price,active,owner_id,fee_override,open_h,close_h,slot_min) values(?,?,?,?,?,?,?,?,?,?)", (name, size, price_, ev, active, oid, fo, oh, ch, smv))
         return self.out(b"", 303, "/admin/settings?saved=1")
 
     def p_owner(self, c, f, ip):
@@ -780,12 +795,12 @@ class H(BaseHTTPRequestHandler):
 
 def slot_check(c, s, pid_raw, day_raw, start_raw):
     """Validate a slot the customer asked for. Returns (pitch row, date, start minute) or raises Bad."""
-    pid = to_int(pid_raw, 1, 10 ** 9, "الملعب"); d = to_day(day_raw); a = to_int(start_raw, 0, 1440, "الموعد")
+    pid = to_int(pid_raw, 1, 10 ** 9, "الملعب"); d = to_day(day_raw); a = to_int(start_raw, 0, 2000, "الموعد")
     p = c.execute("select * from pitches where id=? and active=1", (pid,)).fetchone()
     if not p or p['price'] <= 0: raise Bad("الملعب غير متاح.", 404, "invalid_input", "pitch %d" % pid)
-    t = dt.date.today()
-    if d < t or d > t + dt.timedelta(BOOK_AHEAD_DAYS): raise Bad("التاريخ خارج الفترة المسموحة للحجز.", 400, "invalid_input", "day out of range")
-    if not slot_ok(s, a): raise Bad("الموعد غير صحيح.", 400, "invalid_input", "slot not on grid")
+    t = biz_lo(c, s)
+    if d < t or d > dt.date.today() + dt.timedelta(BOOK_AHEAD_DAYS): raise Bad("التاريخ خارج الفترة المسموحة للحجز.", 400, "invalid_input", "day out of range")
+    if not slot_ok(p, s, a): raise Bad("الموعد غير صحيح.", 400, "invalid_input", "slot not on grid")
     if dt.datetime.combine(d, dt.time()) + dt.timedelta(minutes=a) <= now(): raise Bad("الموعد ده عدّى.", 400, "invalid_input", "slot in the past")
     return p, d, a
 
