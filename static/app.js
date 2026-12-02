@@ -95,6 +95,33 @@
     if (e.persisted && document.body.classList.contains("app")) window.location.reload();
   });
 
+  /* Day switch (daynav): stay where you were instead of jumping to the top.
+     Click saves scrollY for this pathname; load restores it only when the path
+     matches, then clears it — any other navigation starts at the top as usual. */
+  var SCROLL_KEY = "malaeb-daynav-scroll";
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest(".daynav a[href]");
+    if (!a) return;
+    try {
+      sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ p: location.pathname, y: window.scrollY }));
+    } catch (err) {}
+  });
+  (function restoreDayScroll() {
+    var saved = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(SCROLL_KEY) || "null");
+      sessionStorage.removeItem(SCROLL_KEY);
+    } catch (err) {}
+    if (!saved || saved.p !== location.pathname) return;
+    function apply() {
+      var max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      window.scrollTo(0, Math.min(saved.y || 0, max));
+    }
+    // نستنى اكتمال التحميل عشان أبعاد الصفحة تكون صح قبل ما نرجّع المكان
+    if (document.readyState === "complete") apply();
+    else window.addEventListener("load", apply);
+  })();
+
   syncInert();
   body.classList.toggle("scrolled", window.scrollY > 8);
 })();
