@@ -208,7 +208,7 @@ def pay_page(c, s, b, err="", base=""):
     note = ('<p class="muted">%s</p>' % E(s['instapay_note'])) if s['instapay_note'] else ""
     return ('<div class="card"><ol class="mini-steps"><li class="done">الموعد</li><li class="on">التحويل</li><li>إرسال المرجع</li><li>التأكيد</li></ol><div class="card-h"><h2>الدفع بالتحويل عبر InstaPay</h2><span class="badge b-warn">قيد الدفع</span></div>%s%s%s%s%s%s%s<hr>%s<p class="muted small">الموعد محجوز لك %d دقيقة. لو المهلة خلصت قبل ما ترسل المرجع، الموعد بيرجع متاح.</p></div>') % (
         head, open_btn, amt_row, hb, guide, note, alert(E(err), "bad") if err else "",
-        form("/pay/submit", '<input type="hidden" name="t" value="%s">' % E(b['token']) + fld("رقم/مرجع عملية التحويل (إجباري)", '<input name="transfer_ref" maxlength="40" dir="ltr" required>', "هتلاقيه في إيصال InstaPay") + fld("ملاحظة (اختياري)", '<input name="note" maxlength="120">') + '<button class="btn btn-block">تم التحويل، أرسل المرجع</button>'), left // 60)
+        form("/pay/submit", '<input type="hidden" name="t" value="%s">' % E(b['token']) + fld("رقم/مرجع عملية التحويل (إجباري)", '<input name="transfer_ref" maxlength="20" dir="ltr" inputmode="numeric" required>', "هتلاقيه في إيصال InstaPay (أرقام بس)") + fld("ملاحظة (اختياري)", '<input name="note" maxlength="120">') + '<button class="btn btn-block">تم التحويل، أرسل المرجع</button>'), left // 60)
 
 
 class H(BaseHTTPRequestHandler):
@@ -825,7 +825,7 @@ class H(BaseHTTPRequestHandler):
         if b['status'] != 'held': return self.out(b"", 303, "/pay?t=" + b['token'])
         ref = valid_ref(f.get("transfer_ref", "")); note = safe_text(f.get("note", ""), 120) if f.get("note", "").strip() else ""
         err = ""; audited = False
-        if ref is None: err = "مرجع التحويل غير صحيح (4 إلى 40 حرف أو رقم)."
+        if ref is None: err = "رقم مرجع التحويل أرقام بس (من 6 لـ 20)، زي 140658985692."
         elif note is None: err = "الملاحظة فيها رموز غير مسموحة."
         elif note and bad_note(note):
             audit(c, ip, "note_rejected", "booking %d" % b['id']); audited = True  # the offending text is never stored or logged

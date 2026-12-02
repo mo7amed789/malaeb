@@ -155,9 +155,9 @@ def norm_phone(raw):
     tail = s[3:]
     if len(set(tail)) < 3 or tail in "01234567890123456789" or tail in "98765432109876543210": return None  # obvious junk
     return s
-def valid_ref(raw):
-    r = clean((raw or "").translate(AR_DIGITS), 40, 4)
-    return r if r and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _/\-]{2,38}[A-Za-z0-9]", r) else None
+def valid_ref(raw):  # digits only, 6-20; Arabic-Indic/Persian digits folded to ASCII, spaces stripped
+    r = re.sub(r"\s+", "", (raw or "").translate(AR_DIGITS))
+    return r if re.fullmatch(r"[0-9]{6,20}", r) else None
 def norm_bad(t):  # fold lookalikes before the bad-word match: diacritics/tatweel stripped, alef/yeh/teh-marbuta unified, repeated letters collapsed
     t = re.sub(r"[\u064b-\u0652\u0670\u0656\u0657\u0640]", "", t or "")
     t = t.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ٱ", "ا").replace("ى", "ي").replace("ئ", "ي").replace("ؤ", "و").replace("ة", "ه")
