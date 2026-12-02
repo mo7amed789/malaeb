@@ -283,9 +283,10 @@ class H(BaseHTTPRequestHandler):
                 else:
                     f = self.read_form(u.path)
                     org, hst = self.headers.get("Origin", ""), self.headers.get("Host", "")
-                    if org:
+                    # على عنوان loopback بنعتمد على CSRF + SameSite=Strict وبنسيب فحص الـOrigin خالص
+                    # (متصفحات/إضافات كتير بتبعت Origin: null محلياً). غير loopback: الفحص زي ما هو.
+                    if org and not loopback_host(hst):
                         onet = urllib.parse.urlsplit(org).netloc
-                        # loopback→loopback بنقبل حتى لو البورت أو طريقة الكتابة مختلفين (إضافة متصفح/بروكسي بيعدّلوا الهيدرز)
                         if onet != hst and not (loopback_host(onet) and loopback_host(hst)):
                             raise Bad("طلب مرفوض. جرّب نافذة InPrivate — ممكن إضافة في المتصفح أو بروكسي/VPN بيغيّر الطلب.", 403,
                                       "cross_origin", "origin=%r host=%r" % (org[:80], hst[:80]))
