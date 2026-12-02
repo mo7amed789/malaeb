@@ -168,25 +168,25 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
     return hero + pitches + slots + faq + (promo if ps else "")
 
 
-def book_form(c, s, p, d, a, errs=(), name="", phone=""):
-    e = "".join(alert(E(x), "bad") for x in errs)
+def book_form(c, s, p, d, a, errs=None, name="", phone=""):
+    errs = errs or {}
     price_text = E(str(total_pounds(p, s, a)))
     fee_note = ('<p class="muted small">شامل %d ج رسوم خدمة</p>' % fee_pounds(p, s)) if fee_pounds(p, s) else ""
     return ('<div class="card book-card"><ol class="mini-steps"><li class="on">الموعد</li><li>التحويل</li><li>إرسال المرجع</li><li>التأكيد</li></ol>'
-            '<div class="book-head"><span class="p-ic">%s</span><div class="p-meta"><h2>حجز %s</h2><span class="p-sub">%s</span></div></div>%s'
+            '<div class="book-head"><span class="p-ic">%s</span><div class="p-meta"><h2>حجز %s</h2><span class="p-sub">%s</span></div></div>'
             '<dl class="kv"><dt>اليوم</dt><dd>%s</dd><dt>المواعيد</dt><dd>من %s إلى %s</dd></dl>'
             '<div class="price-panel"><span>سعر الحجز</span><strong>%s <small>ج</small></strong></div>%s%s'
             '<p class="muted small">الموعد هيتحجز لك مؤقتاً %d دقيقة لحد ما تدفع.</p></div>') % (
-        ic("pitch"), E(p['name']), E(p['size']), e, day_text(d, a), hm(a), end_text(a, a + pitch_slot(p, s)), price_text, fee_note,
+        ic("pitch"), E(p['name']), E(p['size']), day_text(d, a), hm(a), end_text(a, a + pitch_slot(p, s)), price_text, fee_note,
         form("/hold", '<input type="hidden" name="pitch" value="%d"><input type="hidden" name="day" value="%s"><input type="hidden" name="start" value="%d">' % (p['id'], d, a)
-             + fld("الاسم", '<input name="name" value="%s" maxlength="50" required autocomplete="name">' % E(name))
-             + fld("رقم الموبايل", '<input name="phone" value="%s" maxlength="20" inputmode="tel" dir="ltr" placeholder="01XXXXXXXXX" required autocomplete="tel">' % E(phone), "رقم مصري: 010 / 011 / 012 / 015")
+             + fld("الاسم", '<input name="name" value="%s" maxlength="50" required autocomplete="name">' % E(name), "", errs.get("name", ""))
+             + fld("رقم الموبايل", '<input name="phone" value="%s" maxlength="20" inputmode="tel" dir="ltr" placeholder="01XXXXXXXXX" required autocomplete="tel">' % E(phone), "رقم مصري: 010 / 011 / 012 / 015", errs.get("phone", ""))
              + '<button class="btn btn-block">متابعة للدفع</button>'),
         s['hold_min'],
     )
 
 
-def pay_page(c, s, b, err="", base=""):
+def pay_page(c, s, b, err="", base="", err_field="transfer_ref"):
     pn = E(b['pn'])
     brk = ""
     if b['amount'] and b['platform_cut'] and b['platform_cut'] > 0 and b['amount'] + b['platform_cut'] == b['paid_total']:
@@ -213,8 +213,8 @@ def pay_page(c, s, b, err="", base=""):
     guide = '<p class="muted small">الصق المبلغ والرقم في إنستاباي، وبعدين ارجع هنا واكتب مرجع التحويل تحت.</p>'
     note = ('<p class="muted">%s</p>' % E(s['instapay_note'])) if s['instapay_note'] else ""
     return ('<div class="card"><ol class="mini-steps"><li class="done">الموعد</li><li class="on">التحويل</li><li>إرسال المرجع</li><li>التأكيد</li></ol><div class="card-h"><h2>الدفع بالتحويل عبر InstaPay</h2><span class="badge b-warn">قيد الدفع</span></div>%s%s%s%s%s%s%s<hr>%s<p class="muted small">الموعد محجوز لك %d دقيقة. لو المهلة خلصت قبل ما ترسل المرجع، الموعد بيرجع متاح.</p></div>') % (
-        head, open_btn, amt_row, hb, guide, note, alert(E(err), "bad") if err else "",
-        form("/pay/submit", '<input type="hidden" name="t" value="%s">' % E(b['token']) + fld("رقم/مرجع عملية التحويل (إجباري)", '<input name="transfer_ref" maxlength="20" dir="ltr" inputmode="numeric" required>', "هتلاقيه في إيصال InstaPay (أرقام بس)") + fld("ملاحظة (اختياري)", '<input name="note" maxlength="120">') + '<button class="btn btn-block">تم التحويل، أرسل المرجع</button>'), left // 60)
+        head, open_btn, amt_row, hb, guide, note, "",
+        form("/pay/submit", '<input type="hidden" name="t" value="%s">' % E(b['token']) + fld("رقم/مرجع عملية التحويل (إجباري)", '<input name="transfer_ref" maxlength="20" dir="ltr" inputmode="numeric" required>', "هتلاقيه في إيصال InstaPay (أرقام بس)", err if err_field == "transfer_ref" else "") + fld("ملاحظة (اختياري)", '<input name="note" maxlength="120">', "", err if err_field == "note" else "") + '<button class="btn btn-block">تم التحويل، أرسل المرجع</button>'), left // 60)
 
 
 class H(BaseHTTPRequestHandler):
@@ -428,33 +428,33 @@ class H(BaseHTTPRequestHandler):
         if own is None: d["/platform/refunds"] = c.execute("select count(*) from refunds where status='pending'").fetchone()[0]
         return d
 
-    def loginform(self, msg="", note=""):
+    def loginform(self, msg="", note="", field="password"):
         return ('<div class="card auth-card"><div class="auth-head"><h2>تسجيل الدخول</h2>'
                 '<p class="muted">دخول أدمن المنصة وأصحاب الملاعب من نفس الصفحة. هنوديك للوحتك على حسب حسابك.</p></div>'
                 '%s%s%s'
                 '<p class="auth-foot"><a href="/">رجوع للصفحة الرئيسية</a></p></div>') % (
-            alert(E(note), "info") if note else "", alert(E(msg), "bad") if msg else "",
+            alert(E(note), "info") if note else "", alert(E(msg), "bad") if msg and not field else "",
             form("/login", fld("اسم المستخدم", '<input name="username" required autofocus autocomplete="username" dir="ltr" maxlength="64" placeholder="username">', "اللي أدمن المنصة عمله لك، بالإنجليزي.") +
                  fld("كلمة السر", '<input type="password" name="password" required autocomplete="current-password" maxlength="200">',
-                     "لو نسيتها، كلّم أدمن المنصة عشان يعملك كلمة مؤقتة جديدة.") +
+                     "لو نسيتها، كلّم أدمن المنصة عشان يعملك كلمة مؤقتة جديدة.", E(msg) if msg and field == "password" else "") +
                  '<button class="btn btn-block">تسجيل الدخول</button>'))
-    def setupform(self, msg=""):
-        code = fld("كود الإعداد", '<input name="code" required dir="ltr" autocomplete="off">', "مطلوب لأن السيرفر مضبوط بكود إعداد.") if SETUP_CODE else ""
-        return '<div class="card auth-card"><div class="auth-head"><h2>الإعداد الأول</h2><p class="muted">اعمل حساب أدمن المنصة. الصفحة دي بتشتغل مرة واحدة بس، وكلمة السر بتتخزن مشفّرة.</p></div>%s%s</div>' % (alert(E(msg), "bad") if msg else "", form("/setup", code + fld("اسم المستخدم", '<input name="username" required dir="ltr" maxlength="30" autocomplete="username">', "3 إلى 30 حرف إنجليزي أو أرقام") + fld("كلمة السر", '<input type="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password">', "8 حروف على الأقل، و4 حروف مختلفة على الأقل، ومش زي اسم المستخدم.") + fld("تأكيد كلمة السر", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">') + '<button class="btn btn-block">إنشاء الحساب</button>'))
-    def pwform(self, forced=False, msg="", ok=False, solo=False):
+    def setupform(self, msg="", field=""):
+        code = fld("كود الإعداد", '<input name="code" required dir="ltr" autocomplete="off">', "مطلوب لأن السيرفر مضبوط بكود إعداد.", E(msg) if field == "code" else "") if SETUP_CODE else ""
+        return '<div class="card auth-card"><div class="auth-head"><h2>الإعداد الأول</h2><p class="muted">اعمل حساب أدمن المنصة. الصفحة دي بتشتغل مرة واحدة بس، وكلمة السر بتتخزن مشفّرة.</p></div>%s%s</div>' % (alert(E(msg), "bad") if msg and not field else "", form("/setup", code + fld("اسم المستخدم", '<input name="username" required dir="ltr" maxlength="30" autocomplete="username">', "3 إلى 30 حرف إنجليزي أو أرقام", E(msg) if field == "username" else "") + fld("كلمة السر", '<input type="password" name="password" required minlength="8" maxlength="128" autocomplete="new-password">', "8 حروف على الأقل، و4 حروف مختلفة على الأقل، ومش زي اسم المستخدم.", E(msg) if field == "password" else "") + fld("تأكيد كلمة السر", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">', "", E(msg) if field == "confirm" else "") + '<button class="btn btn-block">إنشاء الحساب</button>'))
+    def pwform(self, forced=False, msg="", ok=False, solo=False, field="current"):
         head = '<h2>تغيير كلمة السر</h2>' + ''.join((
             alert("لازم تغيّر كلمة السر المؤقتة قبل ما تكمل.", "warn") if forced else "",
             alert("الكلمة اللي معاك مؤقتة واتسلّمت لك في رسالة، عشان كده لازم تستبدلها بكلمة سر خاصة بيك.", "info") if forced else "",
             alert("تم تغيير كلمة السر، وإنت لسه داخل على حسابك.", "ok") if ok else "",
             alert("إنت الحساب الوحيد للمنصة. لو نسيت الكلمة دي مفيش استرجاع تلقائي ومحدش هيعرف يعمل كلمة جديدة غيرك، فاحفظها في مكان آمن.", "warn") if solo else "",
-            alert(E(msg), "bad") if msg else ""))
+            alert(E(msg), "bad") if msg and not field else ""))
         return '<div class="card">' + head + form("/account/password",
             fld("كلمة السر المؤقتة الحالية" if forced else "كلمة السر الحالية", '<input type="password" name="current" required autocomplete="current-password" maxlength="200">',
-                "اللي جاتلك من أدمن المنصة." if forced else "") +
+                "اللي جاتلك من أدمن المنصة." if forced else "", E(msg) if msg and field == "current" else "") +
             fld("كلمة السر الجديدة", '<input type="password" name="new" required minlength="8" maxlength="128" autocomplete="new-password">',
-                "8 حروف على الأقل، و4 حروف مختلفة على الأقل، ومش زي اسم المستخدم.") +
+                "8 حروف على الأقل، و4 حروف مختلفة على الأقل، ومش زي اسم المستخدم.", E(msg) if msg and field == "new" else "") +
             fld("تأكيد كلمة السر الجديدة", '<input type="password" name="confirm" required minlength="8" maxlength="128" autocomplete="new-password">',
-                "اكتبها تاني بنفس الشكل.") +
+                "اكتبها تاني بنفس الشكل.", E(msg) if msg and field == "confirm" else "") +
             '<button class="btn">%s</button>' % ("حفظ الكلمة والبدء" if forced else "حفظ كلمة السر الجديدة")) + '</div>'
 
     # ---------------------------------------------------------------- dashboard
@@ -622,7 +622,7 @@ class H(BaseHTTPRequestHandler):
         forms = ""
         for p in ps:
             fo = fld("عمولة المنصة (ج)", '<input type="number" name="fee_override" value="%s" min="0" max="10000" placeholder="الافتراضي %d">' % ("" if p['fee_override'] is None else p['fee_override'], s['platform_fee']), "فاضي = الافتراضي") if pl else ""
-            forms += '<div class="card flat">%s</div>' % form("/admin/pitch", '<input type="hidden" name="id" value="%d"><div class="card-h"><h3>%s</h3><span class="muted small">%s</span></div><div class="pform">%s%s%s%s%s</div><div class="row">%s<button class="btn btn-sm">حفظ</button></div>' % (
+            forms += '<div class="card flat">%s</div>' % form("/admin/pitch", '<input type="hidden" name="id" value="%d"><div class="card-h"><h3>%s</h3><span class="muted small">%s</span></div><div class="pform">%s%s%s%s%s</div><div class="row">%s<button class="btn btn-ghost btn-sm">حفظ</button></div>' % (
                 p['id'], E(p['name']), E(p['oname']) if pl else "", fld("الاسم", '<input name="name" value="%s" maxlength="40" required>' % E(p['name'])), fld("الحجم", '<input name="size" value="%s" maxlength="20">' % E(p['size'])),
                 fld("السعر العادي (ج)", '<input type="number" name="price" value="%d" min="0" max="100000" required>' % p['price']), fld("سعر المساء (ج)", '<input type="number" name="evening_price" value="%d" min="0" max="100000">' % p['evening_price']) + fo, fld("بيفتح من", '<select name="open_h">%s</select>' % hour_opts(pitch_hours(p, s)[0], 0, 23)) + fld("بيقفل عند", '<select name="close_h">%s</select>' % hour_opts(pitch_hours(p, s)[1], 1, 27)) + fld("مدة الحجز (دقيقة)", '<select name="slot_min">%s</select>' % "".join('<option %s>%d</option>' % ('selected' if v == pitch_slot(p, s) else '', v) for v in (30, 60, 90, 120))),
                 '<label class="row"><input type="checkbox" name="active" %s> يعمل (ظاهر للحجز)</label>' % ('checked' if p['active'] else "")))
@@ -631,7 +631,7 @@ class H(BaseHTTPRequestHandler):
         else:
             sel = fld("المالك", '<select name="owner_id">%s</select>' % "".join('<option value="%d">%s</option>' % (o['id'], E(o['name'])) for o in ow)) if pl else ""
             hrs_new = fld("بيفتح من", '<select name="open_h">%s</select>' % hour_opts(s['open_h'], 0, 23)) + fld("بيقفل عند", '<select name="close_h">%s</select>' % hour_opts(s['close_h'], 1, 27)) + fld("مدة الحجز (دقيقة)", '<select name="slot_min">%s</select>' % "".join('<option %s>%d</option>' % ('selected' if v == s['slot_min'] else '', v) for v in (30, 60, 90, 120)))
-            add = '<div class="card"><h3>%s</h3>%s</div>' % ("أضف ملعبك" if first else "إضافة ملعب", form("/admin/pitch", '<div class="pform">%s%s%s%s%s%s</div><input type="hidden" name="active" value="on"><button class="btn">%s</button>' % (sel, fld("الاسم", '<input name="name" maxlength="40" required>'), fld("الحجم", '<input name="size" maxlength="20" placeholder="خماسي / سباعي">'), fld("السعر العادي (ج)", '<input type="number" name="price" min="1" max="100000" required>'), fld("سعر المساء (ج)", '<input type="number" name="evening_price" min="0" max="100000">'), hrs_new, "أضف الملعب" if first else "إضافة الملعب")))
+            add = '<div class="card"><h3>%s</h3>%s</div>' % ("أضف ملعبك" if first else "إضافة ملعب", form("/admin/pitch", '<div class="pform">%s%s%s%s%s%s</div><input type="hidden" name="active" value="on"><button class="btn%s">%s</button>' % (sel, fld("الاسم", '<input name="name" maxlength="40" required>'), fld("الحجم", '<input name="size" maxlength="20" placeholder="خماسي / سباعي">'), fld("السعر العادي (ج)", '<input type="number" name="price" min="1" max="100000" required>'), fld("سعر المساء (ج)", '<input type="number" name="evening_price" min="0" max="100000">'), hrs_new, " btn-ghost" if pl else "", "أضف الملعب" if first else "إضافة الملعب")))
         out += add if first else '<div class="card"><h3>الملاعب</h3>%s</div>%s' % (forms, add)
         return self.out(shell("الإعدادات" if pl else "ملاعبي وأسعارها", out, "/admin/settings"))
 
@@ -784,7 +784,7 @@ class H(BaseHTTPRequestHandler):
         c.execute("delete from attempts where last<?", (str(now() - dt.timedelta(days=1)),))
         a = c.execute("select * from attempts where username=?", (un,)).fetchone()
         if a and a['locked_until'] and a['locked_until'] > str(now()):
-            check_pw(None, pw); return self.out(public(self.loginform(LOCKMSG), "دخول", "auth"), 429)
+            check_pw(None, pw); return self.out(public(self.loginform(LOCKMSG, field=None), "دخول", "auth"), 429)
         u = c.execute("select * from users where username=?", (un,)).fetchone()
         if check_pw(u, pw):
             c.execute("delete from attempts where username=?", (un,)); self.cookies_out.append(session_cookie(u))
@@ -792,16 +792,16 @@ class H(BaseHTTPRequestHandler):
         fails = (a['fails'] if a else 0) + 1; lock = None
         if fails >= MAX_FAILS: lock = str(now() + dt.timedelta(minutes=LOCK_MIN)); fails = 0; audit(c, ip, "account_locked", un)
         c.execute("insert into attempts(username,fails,locked_until,last) values(?,?,?,?) on conflict(username) do update set fails=?,locked_until=?,last=?", (un, fails, lock, str(now()), fails, lock, str(now())))
-        return self.out(public(self.loginform(LOCKMSG if lock else BAD), "دخول", "auth"), 429 if lock else 401)
+        return self.out(public(self.loginform(LOCKMSG if lock else BAD, field=None if lock else "password"), "دخول", "auth"), 429 if lock else 401)
 
     def p_setup(self, c, f, ip):
         if not rate_ok("setup:" + ip, 10, 600): raise Bad("محاولات كتير.", 429)
-        un = f.get("username", "").strip().lower(); pw = f.get("password", ""); fail = None
-        if SETUP_CODE and not hmac.compare_digest(f.get("code", ""), SETUP_CODE): audit(c, ip, "setup_bad_code"); fail = "كود الإعداد غلط."
-        elif not USER_RE.fullmatch(un): fail = "اسم المستخدم 3 إلى 30 حرف إنجليزي/أرقام."
-        elif pw != f.get("confirm"): fail = "كلمة السر وتأكيدها مش متطابقين."
-        else: fail = pw_problem(pw, un)
-        if fail: return self.out(public(self.setupform(fail), "الإعداد الأول", "auth"), 400)
+        un = f.get("username", "").strip().lower(); pw = f.get("password", ""); fail = None; ffield = ""
+        if SETUP_CODE and not hmac.compare_digest(f.get("code", ""), SETUP_CODE): audit(c, ip, "setup_bad_code"); fail = "كود الإعداد غلط."; ffield = "code"
+        elif not USER_RE.fullmatch(un): fail = "اسم المستخدم 3 إلى 30 حرف إنجليزي/أرقام."; ffield = "username"
+        elif pw != f.get("confirm"): fail = "كلمة السر وتأكيدها مش متطابقين."; ffield = "confirm"
+        else: fail = pw_problem(pw, un); ffield = "password"
+        if fail: return self.out(public(self.setupform(fail, ffield), "الإعداد الأول", "auth"), 400)
         c.execute("begin immediate")
         if c.execute("select 1 from users where role='platform'").fetchone(): c.execute("rollback"); raise Bad("الإعداد الأول اتعمل قبل كده.", 403, "setup_repeat")
         sl, h = mk_hash(pw); cur = c.execute("insert into users(username,role,salt,hash,must_change,created) values(?,'platform',?,?,0,?)", (un, sl, h, str(now()))); c.execute("commit")
@@ -812,16 +812,16 @@ class H(BaseHTTPRequestHandler):
         u = self.user; forced = bool(u['must_change']); un = u['username']; solo = self.only_platform_admin(c)
         a = c.execute("select * from attempts where username=?", (un,)).fetchone()
         if a and a['locked_until'] and a['locked_until'] > str(now()): return self.out(public(self.pwform(True, "محاولات غلط كتير. جرّب بعد 10 دقايق.", solo=solo), "كلمة السر", "auth"), 429)
-        def show(msg, code=400): return self.out(public(self.pwform(True, msg, solo=solo), "كلمة السر", "auth") if forced else shell("حسابي", self.pwform(False, msg, solo=solo), ""), code)
+        def show(msg, code=400, field="current"): return self.out(public(self.pwform(True, msg, solo=solo, field=field), "كلمة السر", "auth") if forced else shell("حسابي", self.pwform(False, msg, solo=solo, field=field), ""), code)
         if not check_pw(u, f.get("current", "")[:200]):
             fails = (a['fails'] if a else 0) + 1; lock = None
             if fails >= MAX_FAILS: lock = str(now() + dt.timedelta(minutes=LOCK_MIN)); fails = 0
             c.execute("insert into attempts(username,fails,locked_until,last) values(?,?,?,?) on conflict(username) do update set fails=?,locked_until=?,last=?", (un, fails, lock, str(now()), fails, lock, str(now())))
             return show("كلمة السر الحالية غلط.")
         new = f.get("new", "")
-        if new != f.get("confirm"): return show("كلمة السر الجديدة وتأكيدها مش متطابقين.")
+        if new != f.get("confirm"): return show("كلمة السر الجديدة وتأكيدها مش متطابقين.", field="confirm")
         pr = pw_problem(new, un)
-        if pr or new == f.get("current"): return show(pr or "كلمة السر الجديدة لازم تكون مختلفة عن القديمة.")
+        if pr or new == f.get("current"): return show(pr or "كلمة السر الجديدة لازم تكون مختلفة عن القديمة.", field="new")
         sl, h = mk_hash(new); c.execute("update users set salt=?,hash=?,must_change=0,pw_ver=pw_ver+1 where id=?", (sl, h, u['id'])); c.execute("delete from attempts where username=?", (un,))
         fresh = c.execute("select * from users where id=?", (u['id'],)).fetchone()
         self.cookies_out.append(session_cookie(fresh))
@@ -831,11 +831,11 @@ class H(BaseHTTPRequestHandler):
     def p_hold(self, c, s, f, ip):
         if not rate_ok("hold:" + ip, 8, 600): raise Bad("طلبات حجز كتير. استنى شوية وحاول تاني.", 429, "hold_rate_limit")
         p, d, a = slot_check(c, s, f.get("pitch"), f.get("day"), f.get("start"))  # everything below is re-derived from the pitch row, never from the form
-        rn, rp = f.get("name", ""), f.get("phone", ""); name = valid_name(rn); phone = norm_phone(rp); errs = []
-        if name is None: errs.append("اكتب الاسم بشكل صحيح (حروف فقط، من 2 إلى 50 حرف).")
-        if phone is None: errs.append("رقم الموبايل غير صحيح. لازم رقم مصري من 11 رقم يبدأ بـ 010 أو 011 أو 012 أو 015.")
+        rn, rp = f.get("name", ""), f.get("phone", ""); name = valid_name(rn); phone = norm_phone(rp); errs = {}
+        if name is None: errs["name"] = "اكتب الاسم بشكل صحيح (حروف فقط، من 2 إلى 50 حرف)."
+        if phone is None: errs["phone"] = "رقم الموبايل غير صحيح. لازم رقم مصري من 11 رقم يبدأ بـ 010 أو 011 أو 012 أو 015."
         if errs:
-            audit(c, ip, "invalid_input", "hold: %s" % ",".join(k for k, v in (("name", name), ("phone", phone)) if v is None))
+            audit(c, ip, "invalid_input", "hold: %s" % ",".join(sorted(errs)))
             return self.out(public(book_form(c, s, p, d, a, errs, rn[:50], rp[:20]), "حجز", "narrow"), 400)
         c.execute("begin immediate")
         try:
@@ -863,17 +863,17 @@ class H(BaseHTTPRequestHandler):
         if b is None: self.miss(c); raise Bad("غير موجود.", 404)
         if b['status'] != 'held': return self.out(b"", 303, "/pay?t=" + b['token'])
         ref = valid_ref(f.get("transfer_ref", "")); note = safe_text(f.get("note", ""), 120) if f.get("note", "").strip() else ""
-        err = ""; audited = False
+        err = ""; err_field = "transfer_ref"; audited = False
         if ref is None: err = "رقم مرجع التحويل أرقام بس (من 6 لـ 20)، زي 140658985692."
-        elif note is None: err = "الملاحظة فيها رموز غير مسموحة."
+        elif note is None: err = "الملاحظة فيها رموز غير مسموحة."; err_field = "note"
         elif note and bad_note(note):
             audit(c, ip, "note_rejected", "booking %d" % b['id']); audited = True  # the offending text is never stored or logged
-            err = "الملاحظة مش مناسبة. خلّيها محترمة أو سيبها فاضية."
+            err = "الملاحظة مش مناسبة. خلّيها محترمة أو سيبها فاضية."; err_field = "note"
         elif c.execute("select 1 from bookings where lower(transfer_ref)=lower(?) and id<>? and status in('awaiting','confirmed')", (ref, b['id'])).fetchone():
             audit(c, ip, "duplicate_transfer_ref", "booking %d" % b['id']); audited = True; err = "المرجع ده اتسجّل قبل كده على حجز تاني. اتأكد من المرجع أو كلّم صاحب الخدمة."
         if err:
             if not audited: audit(c, ip, "invalid_input", "pay/submit: transfer_ref/note")
-            return self.out(public(pay_page(c, s, b, err, self.link_base()), "الدفع", "narrow"), 400)
+            return self.out(public(pay_page(c, s, b, err, self.link_base(), err_field), "الدفع", "narrow"), 400)
         c.execute("update bookings set status='awaiting',held_until=null,transfer_ref=?,pay_note=?,submitted_at=? where id=? and status='held'", (ref, note, str(now()), b['id']))
         return self.out(b"", 303, "/pay?t=" + b['token'])
 

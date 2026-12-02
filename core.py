@@ -315,19 +315,23 @@ def stat(label, value, sub="", tone="", icon=""):
     return '<div class="stat %s"><div class="st-top"><div class="l">%s</div>%s</div><div class="v">%s</div><div class="s">%s</div></div>' % (
         tone, label, chip, value, sub)
 def money(c): return '%s <small>ج</small>' % eg(c)
-def fld(label, inp, hint=""):
+def fld(label, inp, hint="", err=""):
+    """One labelled field. `err` is the Arabic message for this field, shown under it (never as a banner at the top)."""
     fld.seq += 1
     fid = "f%d" % fld.seq
     m = re.search(r"<(input|select|textarea)\b([^>]*)>", inp)
     if m and "id=" not in m.group(2):
         attrs = m.group(2).rstrip().rstrip("/")
-        if hint: attrs += ' aria-describedby="%s-h"' % fid
+        desc = ([fid + "-h"] if hint else []) + ([fid + "-e"] if err else [])
+        if err: attrs += ' aria-invalid="true"'
+        if desc: attrs += ' aria-describedby="%s"' % " ".join(desc)
         inp = inp[:m.start()] + '<%s%s id="%s">' % (m.group(1), attrs, fid) + inp[m.end():]
         lab = '<label for="%s">%s</label>' % (fid, label)
     else:
         lab = '<label>%s</label>' % label
+    e = '<div class="err" id="%s-e">%s<span>%s</span></div>' % (fid, ic("alert"), err) if err else ""
     h = '<div class="h" id="%s-h">%s</div>' % (fid, hint) if hint else ""
-    return '<div class="fld">%s%s%s</div>' % (lab, inp, h)
+    return '<div class="fld%s">%s%s%s%s</div>' % (" bad" if err else "", lab, inp, e, h)
 fld.seq = 0
 def form(action, inner, confirm="", cls=""):
     return '<form method="post" action="%s"%s%s>%s%s</form>' % (action, (' data-confirm="%s"' % E(confirm)) if confirm else "", (' class="%s"' % cls) if cls else "", CS(), inner)
