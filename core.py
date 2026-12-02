@@ -230,6 +230,10 @@ def week_start(d): return d - dt.timedelta(days=(d.weekday() - 5) % 7)  # Saturd
 def price(p, s, start):
     v = p['evening_price'] if p['evening_price'] and s['evening_from'] < 24 and start >= s['evening_from'] * 60 else p['price']
     return str(v)
+def fee_pounds(p, s):  # platform fee added on top of the pitch price, in pounds
+    return int(p['fee_override']) if p['fee_override'] is not None else int(s['platform_fee'])
+def total_pounds(p, s, start):  # what the customer actually pays for a slot: base + fee
+    return int(price(p, s, start)) + fee_pounds(p, s)
 def busy(c, pid, day, a, b):
     return c.execute("select 1 from bookings where pitch_id=? and day=? and status in('held','awaiting','confirmed') and start_min<? and end_min>?", (pid, day, b, a)).fetchone() is not None
 def slot_start(b): return dt.datetime.combine(dt.date.fromisoformat(b['day']), dt.time()) + dt.timedelta(minutes=b['start_min'])
@@ -431,16 +435,16 @@ def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True
                 cls = "slot free" + (" pick" if pick is not None and m == pick else "")
                 inner += ('<a class="%s" href="/book?pitch=%d&amp;day=%s&amp;start=%d" title="احجز من %s إلى %s" '
                           'aria-label="احجز %s بسعر %s جنيه"><span class="slot-t">%s</span><span class="slot-px">%s ج</span></a>') % (
-                    cls, p['id'], day, m, lab, end_text(m, m + sm), lab, price(p, s, m), lab, price(p, s, m))
+                    cls, p['id'], day, m, lab, end_text(m, m + sm), lab, total_pounds(p, s, m), lab, total_pounds(p, s, m))
             else:
                 free += 1
-                inner += '<span class="slot free"><span class="slot-t">%s</span><span class="slot-px">%s ج</span></span>' % (lab, price(p, s, m))
+                inner += '<span class="slot free"><span class="slot-t">%s</span><span class="slot-px">%s ج</span></span>' % (lab, total_pounds(p, s, m))
             if m >= 1440 and not sep_done and len(inner) > before:
                 rd_ = real_day(day, m)
                 inner = inner[:before] + '<span class="slot-sep">بعد منتصف الليل · %s %s</span>' % (dname(rd_), dl(rd_)) + inner[before:]; sep_done = True
             m += sm
-        prices = [int(price(p, s, o_h * 60))]
-        if s['evening_from'] < 24 and s['evening_from'] < c_h: prices.append(int(price(p, s, s['evening_from'] * 60)))
+        prices = [total_pounds(p, s, o_h * 60)]
+        if s['evening_from'] < 24 and s['evening_from'] < c_h: prices.append(total_pounds(p, s, s['evening_from'] * 60))
         sub = E(p['size']) + ((" · " + E(p['oname'])) if public_view else "") + (" · يبدأ من %d ج" % min(prices))
         tag = ('<span class="p-tag">%d موعد متاح</span>' % free) if free else '<span class="p-tag off">لا مواعيد متاحة</span>'
         head = ('<div class="ph"><span class="p-ic">%s</span><div class="p-meta"><h3>%s</h3>'

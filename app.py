@@ -164,13 +164,14 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
 
 def book_form(c, s, p, d, a, errs=(), name="", phone=""):
     e = "".join(alert(E(x), "bad") for x in errs)
-    price_text = E(price(p, s, a))
+    price_text = E(str(total_pounds(p, s, a)))
+    fee_note = ('<p class="muted small">شامل %d ج رسوم المنصة</p>' % fee_pounds(p, s)) if fee_pounds(p, s) else ""
     return ('<div class="card book-card"><ol class="mini-steps"><li class="on">الموعد</li><li>التحويل</li><li>إرسال المرجع</li><li>التأكيد</li></ol>'
             '<div class="book-head"><span class="p-ic">%s</span><div class="p-meta"><h2>حجز %s</h2><span class="p-sub">%s</span></div></div>%s'
             '<dl class="kv"><dt>اليوم</dt><dd>%s</dd><dt>المواعيد</dt><dd>من %s إلى %s</dd></dl>'
-            '<div class="price-panel"><span>سعر الحجز</span><strong>%s <small>ج</small></strong></div>%s'
+            '<div class="price-panel"><span>سعر الحجز</span><strong>%s <small>ج</small></strong></div>%s%s'
             '<p class="muted small">الموعد هيتحجز لك مؤقتاً %d دقيقة لحد ما تدفع.</p></div>') % (
-        ic("pitch"), E(p['name']), E(p['size']), e, day_text(d, a), hm(a), end_text(a, a + pitch_slot(p, s)), price_text,
+        ic("pitch"), E(p['name']), E(p['size']), e, day_text(d, a), hm(a), end_text(a, a + pitch_slot(p, s)), price_text, fee_note,
         form("/hold", '<input type="hidden" name="pitch" value="%d"><input type="hidden" name="day" value="%s"><input type="hidden" name="start" value="%d">' % (p['id'], d, a)
              + fld("الاسم", '<input name="name" value="%s" maxlength="50" required autocomplete="name">' % E(name))
              + fld("رقم الموبايل", '<input name="phone" value="%s" maxlength="20" inputmode="tel" dir="ltr" placeholder="01XXXXXXXXX" required autocomplete="tel">' % E(phone), "رقم مصري: 010 / 011 / 012 / 015")
@@ -180,7 +181,11 @@ def book_form(c, s, p, d, a, errs=(), name="", phone=""):
 
 
 def pay_page(c, s, b, err="", base=""):
-    pn = E(b['pn']); head = '<dl class="kv"><dt>الملعب</dt><dd>%s</dd><dt>الموعد</dt><dd>%s</dd><dt>المبلغ</dt><dd>%s جنيه</dd><dt>مرجع الحجز</dt><dd>%s</dd></dl>' % (pn, span_html(b['day'], b['start_min'], b['end_min']), eg(b['paid_total']), ref(b['pay_ref']))
+    pn = E(b['pn'])
+    brk = ""
+    if b['amount'] and b['platform_cut'] and b['platform_cut'] > 0 and b['amount'] + b['platform_cut'] == b['paid_total']:
+        brk = '<dt>التفصيل</dt><dd class="small muted">سعر الملعب %s ج + رسوم المنصة %s ج</dd>' % (eg(b['amount']), eg(b['platform_cut']))
+    head = '<dl class="kv"><dt>الملعب</dt><dd>%s</dd><dt>الموعد</dt><dd>%s</dd><dt>المبلغ</dt><dd>%s جنيه</dd>%s<dt>مرجع الحجز</dt><dd>%s</dd></dl>' % (pn, span_html(b['day'], b['start_min'], b['end_min']), eg(b['paid_total']), brk, ref(b['pay_ref']))
     if base:
         link = base + "/pay?t=" + b['token']
         head += ('<div class="save-link"><span>احفظ رابط الحجز للرجوع إليه أو للإلغاء</span><div class="row">'
@@ -799,11 +804,11 @@ class H(BaseHTTPRequestHandler):
                 c.execute("rollback"); raise Bad("عندك حجوزات كتير لسه ماتأكدتش. كمّل الدفع أو استنى انتهاء المهلة.", 429, "phone_hold_limit")
             if busy(c, p['id'], str(d), a, a + pitch_slot(p, s)):
                 c.execute("rollback"); return self.out(public('<div class="card"><h2>الموعد اتحجز</h2><p>الموعد ده اتحجز أو قيد الدفع من شخص تاني.</p><a class="btn" href="/?day=%s">اختار موعد تاني</a></div>' % d, "حجز", "narrow"), 409)
-            amt = int(price(p, s, a)) * 100; fee = min((p['fee_override'] if p['fee_override'] is not None else s['platform_fee']) * 100, amt)
+            amt = int(price(p, s, a)) * 100; fee = fee_pounds(p, s) * 100
             c.execute("insert or ignore into customers(phone,name,created) values(?,?,?)", (phone, name, str(now()))); cid = c.execute("select id from customers where phone=?", (phone,)).fetchone()[0]
             tok = secrets.token_urlsafe(18)
             cur = c.execute("insert into bookings(pitch_id,day,start_min,end_min,name,phone,amount,status,held_until,created,owner_id,gateway_fee,platform_cut,owner_cut,paid_total,token,customer_id) values(?,?,?,?,?,?,?,'held',?,?,?,0,?,?,?,?,?)",
-                            (p['id'], str(d), a, a + pitch_slot(p, s), name, phone, amt, str(now() + dt.timedelta(minutes=s['hold_min'])), str(now()), p['owner_id'], fee, amt - fee, amt, tok, cid))
+                            (p['id'], str(d), a, a + pitch_slot(p, s), name, phone, amt, str(now() + dt.timedelta(minutes=s['hold_min'])), str(now()), p['owner_id'], fee, amt, amt + fee, tok, cid))
             c.execute("update bookings set pay_ref=? where id=?", ("MLB-%04d" % cur.lastrowid, cur.lastrowid)); c.execute("commit")
         except sqlite3.IntegrityError:
             c.execute("rollback"); return self.out(public('<div class="card"><h2>الموعد اتحجز</h2><p>الموعد ده اتحجز من شخص تاني.</p><a class="btn" href="/?day=%s">اختار موعد تاني</a></div>' % d, "حجز", "narrow"), 409)
