@@ -46,6 +46,10 @@ CONFIG_PATHS = [
     os.environ.get("MALAEB_DB_CONFIG", ""),
     os.path.join(BASE, "malaeb-db.ini"),
     os.path.expanduser("~/malaeb-db.ini"),
+    # Outside the site1 folder that Deploy Now replaces (SmarterASP Linux account layout).
+    "/srv/hosting/accounts/malaeb2026-001/malaeb-db.ini",
+    "/srv/hosting/accounts/malaeb2026-001/www/malaeb-db.ini",
+    "/srv/hosting/accounts/malaeb2026-001/db/malaeb-db.ini",
 ]
 
 _cfg = None

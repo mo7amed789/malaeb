@@ -131,6 +131,11 @@ else:
             % "; ".join("%s [%s]" % (p, w) for p, _o, w in _tried)
         )
 
+    if not _allow_volatile():
+        raise RuntimeError(
+            "malaeb: no MySQL config found (malaeb-db.ini missing or without a [mysql] section) and "
+            "SQLite is only for development. Restore malaeb-db.ini, or set MALAEB_ALLOW_VOLATILE=1 "
+            "to run on a local SQLite file on purpose. Config search: see the malaeb-db line above.")
     if _chosen.startswith(VOLATILE_PREFIXES):
         _log("VOLATILE data dir %s - bookings will NOT survive a restart" % _chosen)
         # Serving an empty temporary database looks healthy and silently loses every
