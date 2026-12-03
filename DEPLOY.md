@@ -368,3 +368,22 @@ sudo systemctl restart malaeb
 - **Python 3.8+** is the floor; both paths ship something newer.
 - **The free PythonAnywhere app expires every three months** until renewed from the Web tab; the VM has
   no such expiry but does need OS updates.
+
+## MySQL backend (hosts with a read-only code tree)
+
+Some shared hosts mount the account read-only for the application process, so
+SQLite cannot keep its file. In that case the app can keep its data in MySQL
+instead, with no change to the code that uses the database:
+
+1. Create `malaeb-db.ini` next to the app (or set `MALAEB_DB_CONFIG` to its path).
+   Start from `malaeb-db.ini.example`. It holds the MySQL credentials and the
+   session signing key, so it must not be committed.
+2. The driver is vendored under `vendor/pymysql` (pure Python, no C extension),
+   because these hosts never run pip. `dbcompat.py` puts it on `sys.path`.
+3. The schema is created on first boot in the MySQL dialect. The SQLite partial
+   unique index that prevents double-booking becomes a generated column plus a
+   unique key, so the guard still lives in the database.
+4. Leave the file out and nothing changes: SQLite, exactly as before.
+
+Note: this path has not yet been exercised against a live MySQL server; the
+SQLite path is unchanged and is what local development and the VM use.

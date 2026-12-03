@@ -1,0 +1,18 @@
+; Copy this file to malaeb-db.ini next to the app (or point MALAEB_DB_CONFIG at it)
+; and fill in the values from the hosting panel. Do NOT commit the real file:
+; it holds the database password and the session signing key.
+;
+; With no [mysql] section the app keeps using SQLite, so local runs are unchanged.
+
+[mysql]
+host = mysql.example.com
+port = 3306
+user = malaeb
+password = CHANGE_ME
+database = malaeb
+
+[app]
+; 64 hex characters. Generate one with:
+;   python -c "import secrets; print(secrets.token_hex(32))"
+; Keep it stable: changing it signs every session out.
+secret_key = 0000000000000000000000000000000000000000000000000000000000000000

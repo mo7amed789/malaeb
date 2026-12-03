@@ -2,6 +2,7 @@
 import sqlite3, html, datetime as dt, hashlib, hmac, secrets, os, time, threading, re, sys, unicodedata
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+import dbcompat
 # Everything the app writes at runtime lives in one directory, so a redeploy (git pull) can never
 # touch it: point MALAEB_DATA_DIR at a path outside the code tree, e.g. /var/lib/malaeb.
 DATA_DIR = os.environ.get("MALAEB_DATA_DIR") or BASE
@@ -23,7 +24,7 @@ class Bad(Exception):
 
 # ---------------------------------------------------------------- secrets, passwords, sessions
 def secret():
-    env = os.environ.get("MALAEB_SECRET_KEY", "").strip()
+    env = (os.environ.get("MALAEB_SECRET_KEY", "").strip() or dbcompat.config_secret())
     if env:  # hosts with a read-only filesystem (Vercel) pass the key in the environment instead of a file
         try: k = bytes.fromhex(env)
         except ValueError: k = env.encode()
@@ -72,7 +73,8 @@ DEFAULTS = {k: _env_default(k, v) for k, v in {"open_h": "8", "close_h": "26", "
             "idle_owner_min": "15", "idle_admin_min": "5"}.items()}
 TEXT_KEYS = ('instapay_handle', 'instapay_note', 'confirm_by')
 def db():
-    c = sqlite3.connect(DB, timeout=10, isolation_level=None); c.row_factory = sqlite3.Row; return c
+    """SQLite by default; MySQL when malaeb-db.ini configures one (see dbcompat)."""
+    return dbcompat.connect(DB)
 def now(): return dt.datetime.now().replace(microsecond=0)
 def seed_demo(c):
     """OPT-IN demo data (MALAEB_DEMO=1). Never runs by default. Random admin password, printed once, must be changed at first login."""
@@ -89,22 +91,8 @@ def init():
     old = os.umask(0o077)
     try:
         c = db(); c.execute("pragma journal_mode=wal")
-        c.executescript("""create table if not exists settings(k text primary key,v text);
-        create table if not exists owners(id integer primary key,name text);
-        create table if not exists users(id integer primary key,username text unique,role text,owner_id int,salt text,hash text,must_change int default 0,pw_ver int default 1,created text);
-        create table if not exists customers(id integer primary key,phone text unique,name text,created text);
-        create table if not exists audit(id integer primary key,ts text,ip text,event text,detail text,username text);
-        create table if not exists activity(sid text primary key,last int);
-        create table if not exists blocks(pitch_id int,day text,start_min int,primary key(pitch_id,day,start_min));
-        create table if not exists refunds(id integer primary key,booking_id int,amount int,reason text,created text,status text default 'pending',done_at text);
-        create table if not exists attempts(username text primary key,fails int default 0,locked_until text,last text);
-        create table if not exists pitches(id integer primary key,owner_id int,name text,size text,price integer,evening_price integer default 0,active integer default 1,fee_override integer,open_h integer,close_h integer,slot_min integer);
-        create table if not exists settlements(id integer primary key,owner_id int,period_start text,period_end text,owed int,paid int default 0,paid_at text,created text,gross int,deductions int default 0);
-        create table if not exists bookings(id integer primary key,pitch_id int,day text,start_min int,end_min int,name text,phone text,
-          amount int,status text,held_until text,pay_ref text,created text,owner_id int,gateway_fee int,platform_cut int,owner_cut int,settlement_id int,paid_total int,transfer_ref text,pay_note text,confirmed_by text,confirmed_at text,submitted_at text,reject_reason text,token text,cancelled_by text,cancelled_at text,adj_settlement_id int,customer_id int);
-        create unique index if not exists uq_active_slot on bookings(pitch_id,day,start_min) where status in('held','awaiting','confirmed');
-        create unique index if not exists uq_token on bookings(token) where token is not null;""")
-        cols = {r[1] for r in c.execute("pragma table_info(pitches)")}
+        dbcompat.init_schema(c)
+        cols = dbcompat.columns(c, "pitches")
         for col in ("open_h", "close_h", "slot_min"):
             if col not in cols: c.execute("alter table pitches add column %s integer" % col)
         oldset = {r['k']: r['v'] for r in c.execute("select * from settings")}
@@ -133,7 +121,7 @@ def audit(c, ip, event, detail="", user=""):
     try:
         detail = "".join(ch for ch in str(detail) if ch.isprintable())[:200]
         c.execute("insert into audit(ts,ip,event,detail,username) values(?,?,?,?,?)", (str(now()), ip, event, detail, user))
-        c.execute("delete from audit where id<(select max(id)-5000 from audit)")
+        c.execute("delete from audit where id<(select mx from (select max(id)-5000 as mx from audit) t)")
         sys.stderr.write("[audit] %s %s %s %s\n" % (now(), ip, event, detail)); sys.stderr.flush()
     except Exception: pass
 
