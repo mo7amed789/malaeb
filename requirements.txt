@@ -1,0 +1,2 @@
+# Only the WSGI server is third-party; the application itself is Python standard library only.
+gunicorn==23.0.0

@@ -2,8 +2,11 @@
 import sqlite3, html, datetime as dt, hashlib, hmac, secrets, os, time, threading, re, sys, unicodedata
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DB = os.path.join(BASE, "malaeb.db")
-KEY_FILE = os.path.join(BASE, "secret.key")
+# Everything the app writes at runtime lives in one directory, so a redeploy (git pull) can never
+# touch it: point MALAEB_DATA_DIR at a path outside the code tree, e.g. /var/lib/malaeb.
+DATA_DIR = os.environ.get("MALAEB_DATA_DIR") or BASE
+DB = os.environ.get("MALAEB_DB") or os.path.join(DATA_DIR, "malaeb.db")
+KEY_FILE = os.environ.get("MALAEB_KEY_FILE") or os.path.join(DATA_DIR, "secret.key")
 SESSION_HOURS = 8; MAX_FAILS = 5; LOCK_MIN = 10; BOOK_AHEAD_DAYS = 60
 HTTPS = os.environ.get("MALAEB_HTTPS") == "1"
 TRUST_PROXY = os.environ.get("MALAEB_TRUST_PROXY") == "1"
@@ -20,6 +23,12 @@ class Bad(Exception):
 
 # ---------------------------------------------------------------- secrets, passwords, sessions
 def secret():
+    env = os.environ.get("MALAEB_SECRET_KEY", "").strip()
+    if env:  # hosts with a read-only filesystem (Vercel) pass the key in the environment instead of a file
+        try: k = bytes.fromhex(env)
+        except ValueError: k = env.encode()
+        if len(k) < 32: raise SystemExit("MALAEB_SECRET_KEY must be at least 32 bytes (64 hex characters).")
+        return k
     if not os.path.exists(KEY_FILE):
         old = os.umask(0o077)
         try:
@@ -54,9 +63,13 @@ def pw_problem(p, username=""):
 
 
 # ---------------------------------------------------------------- database
-DEFAULTS = {"open_h": "8", "close_h": "26", "slot_min": "60", "hold_min": "30", "evening_from": "18", "platform_fee": "10",
+def _env_default(key, value):
+    """Every seeded setting can be overridden from the environment (MALAEB_<KEY>) on hosts where editing the database is awkward.
+    An existing installation keeps whatever it already has in its settings table; this only seeds a fresh one."""
+    return os.environ.get("MALAEB_" + key.upper(), value)
+DEFAULTS = {k: _env_default(k, v) for k, v in {"open_h": "8", "close_h": "26", "slot_min": "60", "hold_min": "30", "evening_from": "18", "platform_fee": "10",
             "instapay_handle": "", "instapay_note": "", "confirm_by": "platform", "refund_hours": "3",
-            "idle_owner_min": "15", "idle_admin_min": "5"}
+            "idle_owner_min": "15", "idle_admin_min": "5"}.items()}
 TEXT_KEYS = ('instapay_handle', 'instapay_note', 'confirm_by')
 def db():
     c = sqlite3.connect(DB, timeout=10, isolation_level=None); c.row_factory = sqlite3.Row; return c
