@@ -384,6 +384,11 @@ instead, with no change to the code that uses the database:
    unique index that prevents double-booking becomes a generated column plus a
    unique key, so the guard still lives in the database.
 4. Leave the file out and nothing changes: SQLite, exactly as before.
+5. The same file carries the runtime switches under `[app]`, because some hosts
+   do not pass panel environment variables to the Python process: `https = 1`,
+   `trust_proxy = 1` and `setup_code = <code>`. The environment still wins when
+   it is set, so nothing changes on hosts that do pass it through.
 
-Note: this path has not yet been exercised against a live MySQL server; the
-SQLite path is unchanged and is what local development and the VM use.
+This path is exercised in production on SmarterASP (site1), where the site tree
+is read-only: MySQL holds the bookings and the signing key comes from the ini.
+The SQLite path is unchanged and is what local development and the VM use.

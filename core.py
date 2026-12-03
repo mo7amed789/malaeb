@@ -9,9 +9,34 @@ DATA_DIR = os.environ.get("MALAEB_DATA_DIR") or BASE
 DB = os.environ.get("MALAEB_DB") or os.path.join(DATA_DIR, "malaeb.db")
 KEY_FILE = os.environ.get("MALAEB_KEY_FILE") or os.path.join(DATA_DIR, "secret.key")
 SESSION_HOURS = 8; MAX_FAILS = 5; LOCK_MIN = 10; BOOK_AHEAD_DAYS = 60
-HTTPS = os.environ.get("MALAEB_HTTPS") == "1"
-TRUST_PROXY = os.environ.get("MALAEB_TRUST_PROXY") == "1"
-SETUP_CODE = os.environ.get("MALAEB_SETUP_CODE", "")
+
+
+def setting(key, default=""):
+    """Runtime switch from the environment, else the [app] section of the config file.
+
+    Some hosts (SmarterASP Linux among them) do not pass panel environment
+    variables through to the Python process, so every switch has to be readable
+    from malaeb-db.ini as well. The environment still wins when it is set.
+    """
+    env = (os.environ.get("MALAEB_" + key.upper(), "") or "").strip()
+    if env:
+        return env
+    try:
+        cp = dbcompat.config()
+        if cp.has_section("app"):
+            return (cp["app"].get(key) or "").strip() or default
+    except Exception:
+        pass
+    return default
+
+
+def flag(key):
+    return setting(key).lower() in ("1", "true", "yes", "on")
+
+
+HTTPS = flag("https")
+TRUST_PROXY = flag("trust_proxy")
+SETUP_CODE = setting("setup_code")
 E = html.escape
 _tl = threading.local()
 

@@ -16,3 +16,13 @@ database = malaeb
 ;   python -c "import secrets; print(secrets.token_hex(32))"
 ; Keep it stable: changing it signs every session out.
 secret_key = 0000000000000000000000000000000000000000000000000000000000000000
+
+; ---- runtime switches (optional; the environment wins when it is set) ----
+; Some hosts do not pass environment variables to the Python process, so these
+; live here. MALAEB_HTTPS=1, MALAEB_TRUST_PROXY=1, MALAEB_SETUP_CODE=<code>.
+;
+; https = 1         mark cookies Secure and send HSTS
+; trust_proxy = 1   take the client IP from X-Forwarded-For
+; setup_code =      the code /setup asks for; leave it empty and /setup needs
+;                   no code until the first admin exists, then it closes itself
+
