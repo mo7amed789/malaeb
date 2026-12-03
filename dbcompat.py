@@ -52,21 +52,50 @@ _cfg = None
 _cfg_path = ""
 
 
+def _decode(raw):
+    """Decode config bytes. Panel editors sometimes save UTF-16 (with a BOM) or add a UTF-8 BOM."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw.decode("utf-8-sig")
+    if len(raw) >= 4 and raw[1:2] == b"\x00" and raw[3:4] == b"\x00":      # UTF-16 LE, no BOM
+        return raw.decode("utf-16-le")
+    if len(raw) >= 4 and raw[0:1] == b"\x00" and raw[2:3] == b"\x00":      # UTF-16 BE, no BOM
+        return raw.decode("utf-16-be")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1")
+
+
+_status = []
+
+
 def config():
-    """Parsed INI file, or an empty config when there is none."""
+    """Parsed INI file, or an empty config when there is none. Logs what it found, once."""
     global _cfg, _cfg_path
     if _cfg is not None:
         return _cfg
     cp = configparser.ConfigParser()
     for path in CONFIG_PATHS:
-        if path and os.path.isfile(path):
-            try:
-                cp.read(path, encoding="utf-8")
-                _cfg_path = path
-                break
-            except Exception as exc:  # noqa: BLE001
-                sys.stderr.write("malaeb-db: cannot read %s: %s\n" % (path, exc))
+        if not path:
+            continue
+        if not os.path.isfile(path):
+            _status.append("%s: not a file" % path)
+            continue
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read()
+            text = _decode(raw).replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+            cp.read_string(text, source=path)
+            _cfg_path = path
+            _status.append("%s: read %d bytes, sections=%s" % (path, len(raw), ",".join(cp.sections()) or "none"))
+            break
+        except Exception as exc:  # noqa: BLE001
+            _status.append("%s: cannot parse (%s)" % (path, type(exc).__name__))
+            cp = configparser.ConfigParser()
     _cfg = cp
+    sys.stderr.write("malaeb-db: config: %s; mysql section: %s\n" % ("; ".join(_status) or "no candidate paths", cp.has_section("mysql")))
     return _cfg
 
 
