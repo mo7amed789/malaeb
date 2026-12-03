@@ -21,7 +21,6 @@ except OSError:
     DATA_DIR = os.path.join(HERE, "data")
     os.makedirs(DATA_DIR, exist_ok=True)
 os.environ.setdefault("MALAEB_DATA_DIR", DATA_DIR)
-os.environ.setdefault("MALAEB_SETUP_CODE", "t5puxnk628")
 os.environ.setdefault("MALAEB_HTTPS", "1")
 os.environ.setdefault("MALAEB_TRUST_PROXY", "1")
 
