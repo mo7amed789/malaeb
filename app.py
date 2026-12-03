@@ -17,6 +17,36 @@ def loopback_host(v):
         return v[1:v.find("]")] == "::1" if "]" in v else False
     return v.split(":", 1)[0] in ("127.0.0.1", "localhost", "::1")
 
+def same_site_post(org, hst, ref):
+    """هل الـPOST ده جاي من نفس الموقع؟
+
+    Origin موجود: لازم يطابق Host بالظبط (وبنسمح بالـloopback).
+    Origin مش موجود أو قيمته "null": ده مش دليل هجوم — موبايلات وwebviews وإضافات
+    خصوصية بيشيلوه، والعميل الحقيقي بيتقفل برسالة "غير مسموح". في الحالة دي بنعتمد
+    على Referer لو موجود، وعلى CSRF token اللي لسه إجباري في كل الأحوال.
+    """
+    def netloc(u):
+        try:
+            return (urllib.parse.urlsplit(u or "").netloc or "").strip().lower()
+        except ValueError:
+            return ""
+    h = (hst or "").strip().lower()
+    if not h:
+        return False
+    try:
+        want = (setting("site_host") or "").strip().lower()
+    except Exception:
+        want = ""
+    if want and h != want:
+        return False
+    o = (org or "").strip().lower()
+    if o and o != "null":
+        onet = netloc(o)
+        return bool(onet) and (onet == h or (loopback_host(onet) and loopback_host(h)))
+    rnet = netloc(ref)
+    return not rnet or rnet == h or (loopback_host(rnet) and loopback_host(h))
+
+
 FIELDS = {"/login": {"username", "password"}, "/setup": {"username", "password", "confirm", "code"}, "/logout": set(),
           "/account/password": {"current", "new", "confirm"}, "/hold": {"pitch", "day", "start", "name", "phone"},
           "/pay/submit": {"t", "transfer_ref", "note"}, "/cancel/confirm": {"t"}, "/admin/confirm": {"id"}, "/admin/reject": {"id", "reason"},
@@ -306,14 +336,12 @@ class H(BaseHTTPRequestHandler):
                     self.get(c, u.path, q, who)
                 else:
                     f = self.read_form(u.path)
-                    org, hst = self.headers.get("Origin", ""), self.headers.get("Host", "")
-                    # على عنوان loopback بنعتمد على CSRF + SameSite=Strict وبنسيب فحص الـOrigin خالص
-                    # (متصفحات/إضافات كتير بتبعت Origin: null محلياً). غير loopback: الفحص زي ما هو.
-                    if org and not loopback_host(hst):
-                        onet = urllib.parse.urlsplit(org).netloc
-                        if onet != hst and not (loopback_host(onet) and loopback_host(hst)):
-                            raise Bad("طلب مرفوض. جرّب نافذة InPrivate — ممكن إضافة في المتصفح أو بروكسي/VPN بيغيّر الطلب.", 403,
-                                      "cross_origin", "origin=%r host=%r" % (org[:80], hst[:80]))
+                    org, hst, ref = self.headers.get("Origin", ""), self.headers.get("Host", ""), self.headers.get("Referer", "")
+                    # Origin موجود لازم يطابق Host. Origin مش موجود أو "null" بنكمّل على Referer،
+                    # وCSRF token تحت إجباري في الحالتين. التفاصيل في same_site_post().
+                    if not same_site_post(org, hst, ref):
+                        raise Bad("طلب مرفوض. جرّب نافذة InPrivate — ممكن إضافة في المتصفح أو بروكسي/VPN بيغيّر الطلب.", 403,
+                                  "cross_origin", "origin=%r host=%r referer=%r" % (org[:80], hst[:80], ref[:80]))
                     if not hmac.compare_digest(f.get("_csrf", ""), _tl.csrf):
                         if rate_ok("aud:" + ip, 30, 600): audit(c, ip, "csrf_fail", "%s %s" % (self.command, u.path.split("?")[0][:60]), _tl.who)
                         return self.out(self.session_page(), 403)
