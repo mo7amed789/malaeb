@@ -814,3 +814,24 @@ body.pub-home{background:var(--bg)}
 /* idle sign-out warning */
 .idle-warn{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:900;display:flex;align-items:center;gap:10px;max-width:min(92vw,480px);background:var(--surface);border:1px solid var(--line);border-inline-start:3px solid var(--warn);border-radius:var(--r-sm,10px);padding:10px 14px;box-shadow:var(--sh-md);font-size:14px}
 .idle-warn .idle-warn-t{line-height:1.6}
+
+/* ------------------------------------------------------------- PWA / QR -- */
+.offline-bar{position:fixed;inset-inline:0;bottom:0;z-index:90;padding:12px 16px calc(12px + env(safe-area-inset-bottom));
+  background:#7f1d1d;color:#fff;font-weight:600;font-size:14px;text-align:center;line-height:1.6}
+.pwa-install{position:fixed;inset-inline-start:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:80;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+.qrgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.qrcard{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px;text-align:center;
+  background:#fff;color:#111;border:1px solid var(--line,#ddd);border-radius:14px}
+.qrcard .qr-svg{width:100%;max-width:230px;height:auto;display:block}
+.qrcard h3{margin:0;font-size:20px;color:#111}
+.qrcard .qr-cta{margin:0;font-size:16px;font-weight:700;color:#111}
+.qrcard .qr-brand{margin:0;font-size:13px;color:#555}
+.qrcard .qr-url{font-size:11px;color:#555;word-break:break-all}
+.qrcard .qr-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+@media print{
+  .offline-bar,.pwa-install,.qr-actions,.qr-intro,.qr-hint{display:none!important}
+  body.print-one .qrcard:not(.printing){display:none!important}
+  .qrgrid{display:block}
+  .qrcard{break-inside:avoid;border:2px solid #000;margin:0 auto 16px;max-width:380px}
+  body.app.print-one .qrcard.printing{page-break-after:avoid}
+}

@@ -290,6 +290,7 @@ def slot_ok(p, s, a):  # is `a` (minutes after 00:00 of the grid day, may exceed
 
 # ---------------------------------------------------------------- UI pieces
 ICONS = {
+ "qr": '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h3M20 17v4"/>',
  "dashboard": '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
  "calendar": '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
  "inbox": '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"/>',
@@ -370,14 +371,17 @@ HEAD = ('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">'
         '<link rel="icon" type="image/svg+xml" href="' + FAVICON.replace("%", "%%") + '">'
         '<link rel="preload" as="font" type="font/woff" href="/static/NotoSansArabic-Regular.woff" crossorigin>'
         '<link rel="preload" as="font" type="font/woff" href="/static/NotoSansArabic-Bold.woff" crossorigin>'
-        '<script src="/static/theme.js"></script><link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script></head>')
+        '<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png">'
+        '<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">'
+        '<script src="/static/theme.js"></script><link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script>'
+        '<script src="/static/pwa.js" defer></script></head>')
 
 NAV_PLATFORM = [("العمليات", [("/admin", "dashboard", "لوحة التحكم"), ("/admin/bookings", "calendar", "حجوزات اليوم"),
                               ("/admin/queue", "inbox", "طابور التأكيد"), ("/platform/refunds", "refund", "الاسترداد")]),
                 ("الإدارة", [("/platform", "wallet", "التسوية"), ("/admin/settings", "sliders", "الملاعب والإعدادات"),
-                            ("/platform/owners", "users", "المالكون"), ("/platform/audit", "shield", "سجل الأمان")])]
+                            ("/admin/qr", "qr", "رموز QR"), ("/platform/owners", "users", "المالكون"), ("/platform/audit", "shield", "سجل الأمان")])]
 NAV_OWNER = [("ملعبي", [("/admin", "dashboard", "لوحة التحكم"), ("/admin/bookings", "calendar", "حجوزات اليوم"),
-                        ("/admin/queue", "inbox", "بانتظار التأكيد"), ("/admin/settings", "sliders", "ملاعبي وأسعارها")])]
+                        ("/admin/queue", "inbox", "بانتظار التأكيد"), ("/admin/settings", "sliders", "ملاعبي وأسعارها"), ("/admin/qr", "qr", "رموز QR")])]
 
 def _nav(role, active, cnt):
     groups = NAV_PLATFORM if role == 'platform' else NAV_OWNER
@@ -465,10 +469,11 @@ def daynav(day, base, lo=None, hi=None, extra=""):
         prev, dname(d), d, nxt, today, wk)
 
 
-def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True):
+def slots_html(c, day, s, own=None, public_view=False, pick=None, show_head=True, only=None):
     q = "select p.*,o.name oname from pitches p join owners o on o.id=p.owner_id where p.active=1 and p.price>0"
     pr = []
     if own: q += " and p.owner_id=?"; pr.append(own)
+    if only: q += " and p.id=?"; pr.append(only)
     ps = c.execute(q + " order by p.id", pr).fetchall()
     if not ps: return None
     out = ('<div class="legend"><span class="badge b-ok">متاح</span><span class="badge b-bad">محجوز</span>'

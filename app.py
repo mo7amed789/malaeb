@@ -5,10 +5,13 @@ import core
 from core import *
 from core import _tl
 
+import qr
+import json
 STATIC = {"app.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8", "theme.js": "application/javascript; charset=utf-8", "logo.svg": "image/svg+xml", "FONT-LICENSE.txt": "text/plain; charset=utf-8",
           "NotoSansArabic-Regular.woff": "font/woff", "NotoSansArabic-SemiBold.woff": "font/woff", "NotoSansArabic-Bold.woff": "font/woff",
           "NotoSansArabic-Medium.woff": "font/woff", "NotoSansArabic-ExtraBold.woff": "font/woff",
-          "instapay.png": "image/png",
+          "instapay.png": "image/png", "pwa.js": "application/javascript; charset=utf-8", "icon-192.png": "image/png", "icon-512.png": "image/png",
+          "icon-maskable-512.png": "image/png", "apple-touch-icon.png": "image/png",
           "hero.jpg": "image/jpeg", "pitch-1.jpg": "image/jpeg", "pitch-2.jpg": "image/jpeg"}
 def loopback_host(v):
     """True لو الـHost أو الـnetloc ده loopback (127.0.0.1 / ::1 / localhost) — بيتجاهل البورت وطريقة الكتابة."""
@@ -57,7 +60,7 @@ FIELDS = {"/login": {"username", "password"}, "/setup": {"username", "password",
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{12,40}")
 USER_RE = re.compile(r"[a-z0-9._-]{3,30}")
 MSG_GENERIC = "حصل خطأ. حاول تاني."
-CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; manifest-src 'self'; worker-src 'self'"
 
 
 def err_html(code, msg=None):
@@ -94,10 +97,10 @@ BALL = ('<svg class="ball" viewBox="0 0 24 24" aria-hidden="true">'
         'stroke="currentColor" stroke-width=".9" stroke-linecap="round" opacity=".55" fill="none"/></svg>')
 
 
-def home_page(c, s, d, pick, g, today, lo_day=None):
+def home_page(c, s, d, pick, g, today, lo_day=None, only=None):
     lo_day = lo_day or today
     ps = c.execute("select p.*,o.name oname from pitches p join owners o on o.id=p.owner_id "
-                   "where p.active=1 and p.price>0 order by p.id").fetchall()
+                   "where p.active=1 and p.price>0" + (" and p.id=?" if only else "") + " order by p.id", (only,) if only else ()).fetchall()
     starts = set()
     for p_ in ps:
         o_, c_ = pitch_hours(p_, s); m_ = o_ * 60
@@ -169,7 +172,9 @@ def home_page(c, s, d, pick, g, today, lo_day=None):
     else:
         slots = ('<section class="lx-sec" id="slots"><div class="lx-sh"><span class="lx-eyebrow">المواعيد</span>'
                  '<h2>اختار يومك وموعدك</h2>%s</div>') % note
-        slots += daynav(str(d), "/", lo_day, today + dt.timedelta(BOOK_AHEAD_DAYS))
+        if only and ps:
+            slots += ('<div class="lx-sres">بتحجز في: <b>%s</b><a href="/?day=%s">شوف كل الملاعب</a></div>' % (E(ps[0]['name']), d))
+        slots += daynav(str(d), "/", lo_day, today + dt.timedelta(BOOK_AHEAD_DAYS), ("&pitch=%d" % only) if only else "")
         if not free_all:
             tmr = d + dt.timedelta(1); hi = today + dt.timedelta(BOOK_AHEAD_DAYS)
             act = ('<a class="btn btn-sm" href="/?day=%s">شوف %s</a>' % (tmr, dname(tmr))) if tmr <= hi else ""
@@ -272,6 +277,7 @@ class H(BaseHTTPRequestHandler):
                      ("Content-Security-Policy", CSP), ("Permissions-Policy", "geolocation=(), camera=(), microphone=(), payment=()"),
                      ("Cross-Origin-Opener-Policy", "same-origin"), ("Cross-Origin-Resource-Policy", "same-origin"), ("Content-Type", ctype), ("Content-Length", str(len(body)))):
             self.send_header(k, v)
+        for k, v in getattr(self, "xh", ()): self.send_header(k, v)
         if HTTPS: self.send_header("Strict-Transport-Security", "max-age=31536000")
         self.end_headers()
         if self.command != "HEAD": self.wfile.write(body)
@@ -399,6 +405,24 @@ class H(BaseHTTPRequestHandler):
     # ============================================================ GET
     def get(self, c, path, q, who):
         s = S(c); own = who if isinstance(who, int) else None; today = dt.date.today()
+        if path == "/manifest.webmanifest":
+            man = {"id": "/", "name": "يلا حجز", "short_name": "يلا حجز", "description": "احجز ملعب كرة القدم أونلاين",
+                   "start_url": "/", "scope": "/", "display": "standalone", "orientation": "portrait", "dir": "rtl", "lang": "ar",
+                   "background_color": "#0a0a0b", "theme_color": "#0a0a0b",
+                   "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                             {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                             {"src": "/static/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}
+            return self.out(json.dumps(man, ensure_ascii=False).encode(), 200, None, "application/manifest+json; charset=utf-8", "no-cache")
+        if path == "/sw.js":
+            try:
+                with open(os.path.join(BASE, "static", "sw.js"), "rb") as fh: data = fh.read()
+            except OSError: raise Bad("غير موجود.", 404)
+            return self.out(data, 200, None, "application/javascript; charset=utf-8", "no-cache")
+        if path == "/offline":
+            return self.out(public('<div class="card" role="alert"><h2>مفيش اتصال بالإنترنت</h2>'
+                                   '<p>المواعيد والحجز محتاجين إنترنت. اتأكد من الاتصال وحاول تاني.</p>'
+                                   '<p class="muted small">مفيش أي حجز اتعمل وإنت أوفلاين. المواعيد بتظهر بس وإنت متصل، عشان ما تشوفش ميعاد قديم.</p>'
+                                   '<button type="button" class="btn" data-reload>حاول تاني</button></div>', "مفيش اتصال", "narrow"))
         if path.startswith("/static/"):
             n = path[8:]
             if n not in STATIC: raise Bad("غير موجود.", 404)
@@ -413,8 +437,10 @@ class H(BaseHTTPRequestHandler):
             lo_day = biz_lo(c, s); d = min(max(d, lo_day), today + dt.timedelta(BOOK_AHEAD_DAYS))
             tv = (q.get("time") or "").strip()
             pick = int(tv) if tv.isdigit() and 0 <= int(tv) < 2000 else None
-            g = slots_html(c, str(d), s, None, True, pick, False)
-            body = home_page(c, s, d, pick, g, today, lo_day)
+            only = int(q["pitch"]) if q.get("pitch", "").isdigit() and len(q["pitch"]) < 10 else None
+            if only and not c.execute("select 1 from pitches where id=? and active=1 and price>0", (only,)).fetchone(): only = None
+            g = slots_html(c, str(d), s, None, True, pick, False, only)
+            body = home_page(c, s, d, pick, g, today, lo_day, only)
             nav = '<a href="#slots">المواعيد</a><a href="#pitches">ملاعبنا</a><a href="#faq">الأسئلة الشائعة</a>'
             return self.out(public(body, "احجز ملعبك", "full", "pub-home", nav))
         if path == "/book":
@@ -441,7 +467,7 @@ class H(BaseHTTPRequestHandler):
         _tl.counts = self.counts(c, own)
         if path.startswith("/platform") and who != "platform": raise Bad("غير موجود.", 404, "idor_attempt", "platform GET " + path)
         if path == "/platform/temppw": return self.g_temppw(c, q)
-        route = {"/admin": self.g_dash, "/admin/bookings": self.g_bookings, "/admin/queue": self.g_queue, "/admin/booking": self.g_booking, "/admin/settings": self.g_settings,
+        route = {"/admin": self.g_dash, "/admin/bookings": self.g_bookings, "/admin/queue": self.g_queue, "/admin/booking": self.g_booking, "/admin/settings": self.g_settings, "/admin/qr": self.g_qr, "/admin/qr.png": self.g_qrfile, "/admin/qr.svg": self.g_qrfile,
                  "/platform": self.g_settle, "/platform/refunds": self.g_refunds, "/platform/owners": self.g_owners, "/platform/audit": self.g_audit}.get(path)
         if not route: raise Bad("غير موجود.", 404)
         return route(c, s, q, own, today)
@@ -655,6 +681,42 @@ class H(BaseHTTPRequestHandler):
         return self.out(shell("حجز #%d" % bid, body, "/admin/bookings"))
 
     # ---------------------------------------------------------------- settings / owners
+    def qr_items(self, c, own):
+        base = self.link_base()
+        items = [("platform", "احجز ملعبك أونلاين", "", base + "/")]
+        ps = c.execute("select * from pitches where active=1 and price>0" + ("" if own is None else " and owner_id=?") + " order by id", () if own is None else (own,)).fetchall()
+        for p in ps: items.append(("p%d" % p['id'], p['name'], p['size'], base + "/?pitch=%d#slots" % p['id']))
+        return items
+
+    def g_qr(self, c, s, q, own, today):
+        own_ = own if isinstance(own, int) else None
+        items = self.qr_items(c, own_); cards = ""
+        for key, name, size, url in items:
+            d, n = qr.svg_path(qr.encode(url))
+            cards += ('<article class="qrcard"><svg class="qr-svg" viewBox="0 0 %d %d" role="img" aria-label="رمز QR لـ %s" shape-rendering="crispEdges">'
+                      '<rect width="%d" height="%d" fill="#fff"/><path d="%s" fill="#000"/></svg>'
+                      '<h3>%s</h3>%s<p class="qr-cta">امسح الكود واحجز ملعبك</p><p class="qr-brand">يلا حجز · احجز .. العب .. استمتع</p>'
+                      '<span class="qr-url ltr">%s</span><div class="qr-actions"><a class="btn btn-sm" href="/admin/qr.png?k=%s">تحميل PNG</a>'
+                      '<a class="btn btn-ghost btn-sm" href="/admin/qr.svg?k=%s">تحميل SVG</a>'
+                      '<button type="button" class="btn btn-ghost btn-sm" data-print>طباعة</button></div></article>') % (
+                n, n, E(name), n, n, d, E(name), ('<span class="muted small">%s</span>' % E(size)) if size else "", E(url), key, key)
+        intro = ('<div class="card qr-intro"><p>اطبع الكارت وعلّقه عند الملعب. العميل يفتح كاميرا الموبايل ويمسح الكود فيوصل مباشرة لصفحة الحجز. '
+                 'كارت المنصة بيفتح الصفحة الرئيسية، وكارت كل ملعب بيفتح مواعيد الملعب ده بس.</p></div>')
+        if len(items) == 1: intro += '<div class="card qr-hint"><p class="muted">كروت الملاعب هتظهر هنا أول ما تضيف ملعب وتفعّله.</p></div>'
+        return self.out(shell("رموز QR", intro + '<div class="qrgrid">%s</div>' % cards, "/admin/qr"))
+
+    def g_qrfile(self, c, s, q, own, today):
+        own_ = own if isinstance(own, int) else None
+        k = q.get("k", ""); hit = [i for i in self.qr_items(c, own_) if i[0] == k]
+        if not hit:
+            if k.startswith("p") and k[1:].isdigit(): raise Bad("غير موجود.", 404, "idor_attempt", "qr " + k)
+            raise Bad("غير موجود.", 404)
+        m = qr.encode(hit[0][3])
+        if self.path.split("?")[0].endswith(".svg"): data, ct, ext = qr.svg_file(m), "image/svg+xml", "svg"
+        else: data, ct, ext = qr.png(m, 12, 4), "image/png", "png"
+        self.xh = [("Content-Disposition", 'attachment; filename="malaeb-%s-qr.%s"' % ("platform" if k == "platform" else "pitch-" + k[1:], ext))]
+        return self.out(data, 200, None, ct, "private, no-store")
+
     def g_settings(self, c, s, q, own, today):
         pl = own is None; ps = c.execute("select p.*,o.name oname from pitches p join owners o on o.id=p.owner_id" + ("" if pl else " where p.owner_id=?") + " order by p.id", () if pl else (own,)).fetchall()
         ow = c.execute("select * from owners order by id").fetchall(); out = ""; first = (not pl) and not ps
