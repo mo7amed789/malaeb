@@ -406,6 +406,8 @@ class H(BaseHTTPRequestHandler):
                 with open(os.path.join(BASE, "static", n), "rb") as fh: data = fh.read()
             except OSError: raise Bad("غير موجود.", 404)
             return self.out(data, 200, None, STATIC[n], "public, max-age=300")
+        if path == "/api/notify/token" or path == "/api/notify":
+            return self.api_notify(c, path, who)
         if path == "/":
             d = to_day(q["day"]) if q.get("day") else today
             lo_day = biz_lo(c, s); d = min(max(d, lo_day), today + dt.timedelta(BOOK_AHEAD_DAYS))
@@ -449,6 +451,38 @@ class H(BaseHTTPRequestHandler):
         if not rate_ok("miss:" + ip, 15, 600): raise Bad("طلبات كتير. استنى شوية.", 429)
         if rate_ok("missl:" + ip, 3, 600): audit(c, ip, "token_miss", "unknown booking token")
 
+    # ---- read-only feed for the Android apps' notifications (additive; nothing else calls it)
+    NOTIFY_DAYS = 60
+    def _ntok(self, uid, exp, ver): return hmac.new(secret(), ("n.%s.%s.%s" % (uid, exp, ver)).encode(), hashlib.sha256).hexdigest()
+    def api_notify(self, c, path, who):
+        import json
+        def js(obj, code=200): return self.out(json.dumps(obj, ensure_ascii=False).encode("utf-8"), code, None, "application/json; charset=utf-8")
+        if not rate_ok("notify:" + self.ip(), 240, 600): return js({"ok": 0, "error": "rate"}, 429)
+        if path == "/api/notify/token":
+            # needs a live signed-in session; returns a long-lived read-only token for this one user (dies when the password changes)
+            if who is None or self.user['must_change']: return js({"ok": 0, "error": "auth"}, 401)
+            exp = int(time.time()) + self.NOTIFY_DAYS * 86400
+            return js({"ok": 1, "token": "%s.%s.%s" % (self.user['id'], exp, self._ntok(self.user['id'], exp, self.user['pw_ver'])),
+                       "role": "platform" if self.user['role'] == 'platform' else "owner"})
+        try:
+            uid, exp, sig = (self.headers.get("X-Notify-Token", "") or "").split(".")
+            u = c.execute("select * from users where id=?", (int(uid),)).fetchone()
+            ok = bool(u) and int(exp) > time.time() and not u['must_change'] and hmac.compare_digest(sig, self._ntok(u['id'], int(exp), u['pw_ver']))
+        except Exception: u = None; ok = False
+        if not ok: return js({"ok": 0, "error": "auth"}, 401)
+        plat = u['role'] == 'platform'; own = None if plat else u['owner_id']
+        w = "" if plat else " and p.owner_id=?"; pr = () if plat else (own,)
+        cut = str(now() - dt.timedelta(days=3))
+        base = "select b.id,b.day,b.start_min,b.amount,p.name pn from bookings b join pitches p on p.id=b.pitch_id where "
+        def rows(sql, args):
+            return [{"id": r['id'], "pitch": r['pn'], "day": r['day'], "start": hm(r['start_min']), "amount": r['amount']} for r in c.execute(sql, args).fetchall()]
+        out = {"ok": 1, "role": "platform" if plat else "owner",
+               "new": rows(base + "b.status in ('held','awaiting','confirmed') and b.created>?" + w + " order by b.id desc limit 30", (cut,) + pr),
+               "awaiting": rows(base + "b.status='awaiting'" + w + " order by b.id desc limit 30", pr)}
+        if plat:
+            out["cancelled"] = rows(base + "b.status='cancelled' and b.cancelled_at>? order by b.id desc limit 30", (cut,))
+            out["refunds"] = [{"id": r['id'], "booking": r['booking_id'], "amount": r['amount']} for r in c.execute("select id,booking_id,amount from refunds where status='pending' order by id desc limit 30").fetchall()]
+        return js(out)
     def counts(self, c, own):
         w = " and p.owner_id=?" if own else ""; pr = (own,) if own else ()
         n = c.execute("select count(*) from bookings b join pitches p on p.id=b.pitch_id where b.status='awaiting'" + w, pr).fetchone()[0]
