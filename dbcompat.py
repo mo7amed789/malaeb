@@ -331,7 +331,7 @@ create table if not exists owners(id int not null auto_increment primary key, na
 create table if not exists users(id int not null auto_increment primary key, username varchar(64) not null unique, role varchar(32), owner_id int, salt varchar(64), hash varchar(128), must_change int default 0, pw_ver int default 1, created varchar(32)) engine=InnoDB default charset=utf8mb4;
 create table if not exists customers(id int not null auto_increment primary key, phone varchar(40) not null unique, name text, created varchar(32)) engine=InnoDB default charset=utf8mb4;
 create table if not exists audit(id int not null auto_increment primary key, ts varchar(32), ip varchar(64), event varchar(64), detail text, username varchar(64), key idx_audit_id (id)) engine=InnoDB default charset=utf8mb4;
-create table if not exists activity(sid varchar(64) not null primary key, last bigint) engine=InnoDB default charset=utf8mb4;
+create table if not exists activity(sid varchar(160) not null primary key, last bigint) engine=InnoDB default charset=utf8mb4;
 create table if not exists blocks(pitch_id int not null, `day` varchar(16) not null, start_min int not null, primary key(pitch_id, `day`, start_min)) engine=InnoDB default charset=utf8mb4;
 create table if not exists refunds(id int not null auto_increment primary key, booking_id int, amount int, reason text, created varchar(32), status varchar(20) default 'pending', done_at varchar(32)) engine=InnoDB default charset=utf8mb4;
 create table if not exists attempts(username varchar(64) not null primary key, fails int default 0, locked_until varchar(32), last varchar(32)) engine=InnoDB default charset=utf8mb4;
@@ -348,6 +348,16 @@ def init_schema(c):
     """Create the schema for whichever backend is live, and return the backend name."""
     if c.backend == "mysql":
         c.executescript(MYSQL_SCHEMA)
+        # The session id is the whole cookie (about 95 characters), and the first MySQL schema
+        # made this column 64: every login then failed to record its session and bounced back
+        # to /login. Widen it on databases created with the old width.
+        try:
+            row = c.execute("show columns from activity like 'sid'").fetchone()
+            ctype = str(row["Type"] if row is not None else "")
+            if ctype.lower().startswith("varchar(") and int(ctype[8:ctype.index(")")]) < 160:
+                c.execute("alter table activity modify sid varchar(160) not null")
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write("malaeb-db: could not widen activity.sid: %s\n" % exc)
     else:
         c.executescript(SQLITE_SCHEMA)
     return c.backend
