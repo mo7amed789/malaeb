@@ -38,6 +38,20 @@ def _log(msg):
         pass
 
 
+def _allow_volatile():
+    """True when running on throwaway storage was asked for explicitly."""
+    if os.environ.get("MALAEB_ALLOW_VOLATILE") == "1":
+        return True
+    try:
+        import dbcompat
+        cp = dbcompat.config()
+        if cp.has_section("app"):
+            return (cp["app"].get("allow_volatile") or "").strip().lower() in ("1", "true", "yes", "on")
+    except Exception:
+        pass
+    return False
+
+
 def _probe(path):
     """mkdir + write + delete. Returns (ok, reason)."""
     if not path:
@@ -119,6 +133,15 @@ else:
 
     if _chosen.startswith(VOLATILE_PREFIXES):
         _log("VOLATILE data dir %s - bookings will NOT survive a restart" % _chosen)
+        # Serving an empty temporary database looks healthy and silently loses every
+        # booking, which is exactly how a missing malaeb-db.ini went unnoticed once.
+        # Refuse instead, unless someone asks for the volatile mode on purpose.
+        if not _allow_volatile():
+            raise RuntimeError(
+                "malaeb: the only writable directory found is %s, which does not survive a "
+                "restart, and no MySQL config is present. Upload malaeb-db.ini with a [mysql] "
+                "section next to app.py, or set MALAEB_ALLOW_VOLATILE=1 to run on throwaway "
+                "storage anyway." % _chosen)
     else:
         _log("using data dir %s" % _chosen)
 
