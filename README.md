@@ -15,6 +15,12 @@ Nothing is seeded: add your owner, then your pitch, then the InstaPay number fro
 - `MALAEB_SETUP_CODE=...` require this code on /setup (use it if the server is reachable before you finish setup).
 - `python app.py --reset-platform-password` reset the platform password from the console.
 
+## Deployment
+`DEPLOY.md` covers hosting it free on PythonAnywhere (no card: WSGI file, virtualenv, static mapping,
+three-month renewal) and, as a later option, an Oracle Cloud Always Free VM with gunicorn + nginx +
+systemd. It lists the environment variables, exactly what the app writes at runtime, the backup
+one-liner, and what breaks on a fresh server. Local use is unchanged.
+
 ## Layout
 `app.py` routes and pages, `core.py` database, validation, security helpers and UI pieces, `static/` CSS, JS and the embedded Noto Sans Arabic font (SIL OFL, see static/FONT-LICENSE.txt).
 See SECURITY.md for the security model and open items.
