@@ -1,6 +1,11 @@
-; Copy this file to malaeb-db.ini next to the app (or point MALAEB_DB_CONFIG at it)
-; and fill in the values from the hosting panel. Do NOT commit the real file:
-; it holds the database password and the session signing key.
+; Copy this file to malaeb-db.ini and fill in the values from the hosting panel.
+; Do NOT commit the real file: it holds the database password and the session
+; signing key.
+;
+; Where to put it (first match wins): $MALAEB_DB_CONFIG, then
+; /srv/hosting/accounts/<account>/www/db/malaeb-db.ini (SmarterASP: outside the
+; folder a deploy replaces), .../db/, .../, .../www/, then next to the app, then
+; ~/malaeb-db.ini. On a host that replaces the site folder on deploy, use www/db.
 ;
 ; With no [mysql] section the app keeps using SQLite, so local runs are unchanged.
 

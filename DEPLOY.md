@@ -375,15 +375,36 @@ Some shared hosts mount the account read-only for the application process, so
 SQLite cannot keep its file. In that case the app can keep its data in MySQL
 instead, with no change to the code that uses the database:
 
-1. Create `malaeb-db.ini` next to the app (or set `MALAEB_DB_CONFIG` to its path).
-   Start from `malaeb-db.ini.example`. It holds the MySQL credentials and the
-   session signing key, so it must not be committed.
+1. Create `malaeb-db.ini` (or set `MALAEB_DB_CONFIG` to its path). Start from
+   `malaeb-db.ini.example`. It holds the MySQL credentials and the session
+   signing key, so it must not be committed.
+
+   Where it is read from, first match wins:
+
+   | # | Path | Notes |
+   |---|------|-------|
+   | 1 | `$MALAEB_DB_CONFIG` | explicit override |
+   | 2 | `/srv/hosting/accounts/<account>/www/db/malaeb-db.ini` | SmarterASP: outside the deployed folder |
+   | 3 | `/srv/hosting/accounts/<account>/db/malaeb-db.ini` | same idea, older layout |
+   | 4 | `/srv/hosting/accounts/<account>/malaeb-db.ini` | |
+   | 5 | `/srv/hosting/accounts/<account>/www/malaeb-db.ini` | |
+   | 6 | `malaeb-db.ini` next to the app | right for local runs |
+   | 7 | `~/malaeb-db.ini` | |
+
+   On a host whose deploys replace the whole site folder, keep the file outside
+   it (`www/db`): a copy next to the app is deleted by every deploy. If more
+   than one copy exists the boot log names the one in use and warns about the
+   ones ignored, and it warns when the file it used is inside the deployed
+   folder.
 2. The driver is vendored under `vendor/pymysql` (pure Python, no C extension),
    because these hosts never run pip. `dbcompat.py` puts it on `sys.path`.
 3. The schema is created on first boot in the MySQL dialect. The SQLite partial
    unique index that prevents double-booking becomes a generated column plus a
    unique key, so the guard still lives in the database.
-4. Leave the file out and nothing changes: SQLite, exactly as before.
+4. Leave the file out on such a host and the app refuses to start instead of
+   quietly serving an empty SQLite file; `MALAEB_ALLOW_VOLATILE=1` (or
+   `allow_volatile = 1` under `[app]`) is the deliberate opt-in for throwaway
+   storage on a laptop.
 5. The same file carries the runtime switches under `[app]`, because some hosts
    do not pass panel environment variables to the Python process: `https = 1`,
    `trust_proxy = 1` and `setup_code = <code>`. The environment still wins when

@@ -25,9 +25,10 @@ do not reach the Python process on this host:
     [app]
     secret_key = <64 hex characters>
 
-The file is looked for at $MALAEB_DB_CONFIG, then <app>/malaeb-db.ini, then
-~/malaeb-db.ini. With no MySQL section the app keeps using SQLite exactly as
-before, so local runs on a laptop are unchanged.
+The file is looked for at $MALAEB_DB_CONFIG first, then in the account folders
+that a deploy does not replace (`www/db` first), then next to the app and in
+$HOME. With no MySQL section the app keeps using SQLite exactly as before, so
+local runs on a laptop are unchanged.
 
 MySQL note: SQLite's partial unique index (`... where status in (...)`) has no
 MySQL equivalent, so the MySQL schema enforces the same rule with a generated
@@ -42,14 +43,23 @@ import sys
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 
+# SmarterASP Linux account layout. `www/site1` is the code tree that Deploy Now
+# replaces wholesale, so a config file kept there disappears on every deploy.
+ACCOUNT = "/srv/hosting/accounts/malaeb2026-001"
+
+# Search order matters when more than one copy exists. Everything outside the
+# deploy folder comes before the copy next to the app: the durable file must not
+# be shadowed by a stale one that a deploy will delete anyway. `www/db` is the
+# folder the hosting panel's File Manager can write to while the app can read it.
 CONFIG_PATHS = [
     os.environ.get("MALAEB_DB_CONFIG", ""),
+    ACCOUNT + "/www/db/malaeb-db.ini",
+    ACCOUNT + "/db/malaeb-db.ini",
+    ACCOUNT + "/malaeb-db.ini",
+    ACCOUNT + "/www/malaeb-db.ini",
+    # Next to the app: right for local runs, wiped by a folder deploy on the host.
     os.path.join(BASE, "malaeb-db.ini"),
     os.path.expanduser("~/malaeb-db.ini"),
-    # Outside the site1 folder that Deploy Now replaces (SmarterASP Linux account layout).
-    "/srv/hosting/accounts/malaeb2026-001/malaeb-db.ini",
-    "/srv/hosting/accounts/malaeb2026-001/www/malaeb-db.ini",
-    "/srv/hosting/accounts/malaeb2026-001/db/malaeb-db.ini",
 ]
 
 _cfg = None
@@ -100,6 +110,14 @@ def config():
             cp = configparser.ConfigParser()
     _cfg = cp
     sys.stderr.write("malaeb-db: config: %s; mysql section: %s\n" % ("; ".join(_status) or "no candidate paths", cp.has_section("mysql")))
+    # A second copy is a trap: it is silently ignored, and editing it looks like it
+    # should work. Name the winner and the ignored copies on every boot.
+    _shadowed = [p for p in CONFIG_PATHS if p and p != _cfg_path and os.path.isfile(p)]
+    if _shadowed:
+        sys.stderr.write("malaeb-db: WARNING: using %s and ignoring %s\n" % (_cfg_path or "no file", ", ".join(_shadowed)))
+    if _cfg_path and os.path.dirname(_cfg_path) == BASE:
+        sys.stderr.write("malaeb-db: WARNING: %s is inside the deployed folder; a deploy deletes it. "
+                         "Move it to %s/www/db/malaeb-db.ini\n" % (_cfg_path, ACCOUNT))
     return _cfg
 
 
