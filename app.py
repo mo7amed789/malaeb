@@ -617,7 +617,7 @@ class H(BaseHTTPRequestHandler):
                  "من %s إلى %s · %d حجز مؤكد" % (dlabel(ws), dlabel(we), wk['n']), "", "trend"),
             stat("الشهر الحالي", money(mo['rev'] if pl else mo['oc']),
                  "%s %d · %d حجز مؤكد" % (MONTHS[mo1.month - 1], mo1.year, mo['n']), "", "calendar"))
-        body = onboard + stats + totals + '<div class="cols"><div>%s%s</div><div>%s</div></div>' % (sched, chart, attn)
+        body = onboard + stats + totals + '<div class="cols"><div>%s%s</div><div>%s</div></div>' % (sched, chart, attn) + (db_diag_card() if pl else "")
         sub = "%s · %s" % (dname(today), today)
         return self.out(shell("لوحة التحكم", body, "/admin", "", sub))
 
@@ -1123,6 +1123,23 @@ def slot_check(c, s, pid_raw, day_raw, start_raw):
     if c.execute("select 1 from blocks where pitch_id=? and day=? and start_min=?", (p['id'], str(d), a)).fetchone():
         raise Bad("الميعاد ده مقفول من صاحب الملعب.", 400, "invalid_input", "slot blocked")
     return p, d, a
+
+
+def db_diag_card():
+    """Platform admin only: which config file the app booted with, so nobody has to hunt the log.
+
+    A wrong name or a folder the panel writes somewhere else used to be invisible:
+    the boot log only listed the paths it tried, not what the folders held.
+    """
+    st = core.db_status()
+    if not st:
+        return ""
+    note = ""
+    if st.get("inside_deploy"):
+        note = ('<p class="muted small">تحذير: الملف ده جوه فولدر الديبلوي، أي ديبلوي هيمسحه. '
+                'حطه في فولدر db اللي جنب site1 باسم malaeb-db.bak.</p>')
+    return ('<div class="card"><h3>قاعدة البيانات</h3><p class="muted small">%s · <span class="ltr">%s</span></p>%s</div>'
+            % (E(st.get("backend") or "?"), E(st.get("path") or "مفيش ملف إعداد مستخدم"), note))
 
 
 def reset_platform_password():

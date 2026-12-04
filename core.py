@@ -11,6 +11,14 @@ KEY_FILE = os.environ.get("MALAEB_KEY_FILE") or os.path.join(DATA_DIR, "secret.k
 SESSION_HOURS = 8; MAX_FAILS = 5; LOCK_MIN = 10; BOOK_AHEAD_DAYS = 60
 
 
+def db_status():
+    """Backend and the config file the app is running on, for the admin diagnostics line."""
+    try:
+        return dbcompat.config_source()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def setting(key, default=""):
     """Runtime switch from the environment, else the [app] section of the config file.
 

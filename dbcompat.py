@@ -36,9 +36,11 @@ column plus a unique index on it. That keeps the double-booking guard at the
 database, not only in application code.
 """
 import configparser
+import errno
 import os
 import re
 import sqlite3
+import stat as statmod
 import sys
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -150,7 +152,38 @@ def config():
     if _cfg_path and os.path.dirname(_cfg_path) == BASE:
         sys.stderr.write("malaeb-db: WARNING: %s is inside the deployed folder; a deploy deletes it. "
                          "Move it to %s/www/db/malaeb-db.bak\n" % (_cfg_path, ACCOUNT))
+    # Show what is actually in the durable folders. A file with the wrong name, or a
+    # folder the panel writes somewhere else, is invisible in a list of candidates.
+    for _dir in DURABLE_DIRS:
+        try:
+            _names = sorted(os.listdir(_dir))
+        except OSError as exc:
+            sys.stderr.write("malaeb-db: cannot list %s (%s)\n" % (_dir, errno.errorcode.get(exc.errno, exc.errno)))
+            continue
+        if not _names:
+            sys.stderr.write("malaeb-db: %s is empty\n" % _dir)
+            continue
+        _shown = []
+        for _n in _names[:20]:
+            _full = os.path.join(_dir, _n)
+            try:
+                _st = os.stat(_full)
+                _shown.append("%s (%04o %d)" % (_n, statmod.S_IMODE(_st.st_mode), _st.st_size))
+            except OSError:
+                _shown.append(_n)
+        sys.stderr.write("malaeb-db: %s holds: %s%s\n" % (_dir, ", ".join(_shown), "" if len(_names) <= 20 else ", ..."))
     return _cfg
+
+
+def config_source():
+    """Which config file the app booted with, for the admin diagnostics line."""
+    config()
+    return {
+        "path": _cfg_path,
+        "backend": backend(),
+        "inside_deploy": bool(_cfg_path) and os.path.dirname(_cfg_path) == BASE,
+        "candidates": len([p for p in CONFIG_PATHS if p]),
+    }
 
 
 def mysql_settings():
