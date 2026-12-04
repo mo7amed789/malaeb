@@ -381,21 +381,27 @@ instead, with no change to the code that uses the database:
 
    Where it is read from, first match wins:
 
-   | # | Path | Notes |
-   |---|------|-------|
-   | 1 | `$MALAEB_DB_CONFIG` | explicit override |
-   | 2 | `/srv/hosting/accounts/<account>/www/db/malaeb-db.ini` | SmarterASP: outside the deployed folder |
-   | 3 | `/srv/hosting/accounts/<account>/db/malaeb-db.ini` | same idea, older layout |
-   | 4 | `/srv/hosting/accounts/<account>/malaeb-db.ini` | |
-   | 5 | `/srv/hosting/accounts/<account>/www/malaeb-db.ini` | |
-   | 6 | `malaeb-db.ini` next to the app | right for local runs |
-   | 7 | `~/malaeb-db.ini` | |
+   | # | Folder | Names tried there |
+   |---|--------|-------------------|
+   | 1 | `$MALAEB_DB_CONFIG` | that one file |
+   | 2 | `/srv/hosting/accounts/<account>/www/db/` | `malaeb-db.ini`, `.bak`, `.sql`, `.backup` |
+   | 3 | `/srv/hosting/accounts/<account>/db/` | same four |
+   | 4 | `/srv/hosting/accounts/<account>/` | same four |
+   | 5 | `/srv/hosting/accounts/<account>/www/` | same four |
+   | 6 | next to the app | `malaeb-db.ini` |
+   | 7 | `~/` | `malaeb-db.ini` |
+
+   The content is the same INI whatever the extension: the panel refuses `.ini`
+   uploads into `/db` ("Only .sql, .bak, and backup files can be uploaded to
+   /db"), so `malaeb-db.bak` is the name to use there. All of them get the same
+   UTF-16 / UTF-8 / latin-1 decoding.
 
    On a host whose deploys replace the whole site folder, keep the file outside
-   it (`www/db`): a copy next to the app is deleted by every deploy. If more
-   than one copy exists the boot log names the one in use and warns about the
-   ones ignored, and it warns when the file it used is inside the deployed
-   folder.
+   it (`www/db`): a copy next to the app is deleted by every deploy. Every
+   candidate is read, and the first one with a usable `[mysql]` section wins, so
+   a stray dump in a durable folder cannot shadow the real config. The boot log
+   names the file in use, warns about the copies it ignored, and warns when the
+   file it used is inside the deployed folder.
 2. The driver is vendored under `vendor/pymysql` (pure Python, no C extension),
    because these hosts never run pip. `dbcompat.py` puts it on `sys.path`.
 3. The schema is created on first boot in the MySQL dialect. The SQLite partial

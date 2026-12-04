@@ -127,17 +127,18 @@ else:
     if not _chosen:
         raise RuntimeError(
             "malaeb: no writable data directory found and no MySQL config present. Tried: %s. "
-            "Either upload malaeb-db.ini with a [mysql] section to %s/www/db/ (the db folder next "
-            "to site1), or set MALAEB_DATA_DIR."
+            "Either upload the config to %s/www/db/ (the db folder next to site1, as malaeb-db.bak "
+            "there, since the panel only takes .sql/.bak/.backup in that folder), or set MALAEB_DATA_DIR."
             % ("; ".join("%s [%s]" % (p, w) for p, _o, w in _tried), ACCOUNT)
         )
 
     if not _allow_volatile():
         raise RuntimeError(
             "malaeb: no MySQL config found (malaeb-db.ini missing or without a [mysql] section) and "
-            "SQLite is only for development. Restore malaeb-db.ini to %s/www/db/ (the db folder next "
-            "to site1, which a deploy does not replace), or set MALAEB_ALLOW_VOLATILE=1 to run on a "
-            "local SQLite file on purpose. Config search: see the malaeb-db line above." % ACCOUNT)
+            "SQLite is only for development. Restore the config to %s/www/db/ (the db folder next "
+            "to site1, which a deploy does not replace; name it malaeb-db.bak there, since the panel "
+            "only accepts .sql/.bak/.backup in that folder), or set MALAEB_ALLOW_VOLATILE=1 to run on "
+            "a local SQLite file on purpose. Config search: see the malaeb-db line above." % ACCOUNT)
     if _chosen.startswith(VOLATILE_PREFIXES):
         _log("VOLATILE data dir %s - bookings will NOT survive a restart" % _chosen)
         # Serving an empty temporary database looks healthy and silently loses every
@@ -146,8 +147,8 @@ else:
         if not _allow_volatile():
             raise RuntimeError(
                 "malaeb: the only writable directory found is %s, which does not survive a "
-                "restart, and no MySQL config is present. Upload malaeb-db.ini with a [mysql] "
-                "section to %s/www/db/ (the db folder next to site1), or set "
+                "restart, and no MySQL config is present. Upload the config with a [mysql] "
+                "section to %s/www/db/ (the db folder next to site1, as malaeb-db.bak), or set "
                 "MALAEB_ALLOW_VOLATILE=1 to run on throwaway storage anyway." % (_chosen, ACCOUNT))
     else:
         _log("using data dir %s" % _chosen)

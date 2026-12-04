@@ -47,20 +47,25 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 # replaces wholesale, so a config file kept there disappears on every deploy.
 ACCOUNT = "/srv/hosting/accounts/malaeb2026-001"
 
+# Folders outside the deploy tree, most preferred first. The hosting panel's File
+# Manager can write them and the app can read them, so a deploy cannot wipe the
+# config; `www/db` is the one to use.
+DURABLE_DIRS = [ACCOUNT + "/www/db", ACCOUNT + "/db", ACCOUNT, ACCOUNT + "/www"]
+
+# The panel refuses .ini uploads into /db ("Only .sql, .bak, and backup files can
+# be uploaded to /db"), so the same INI content is also accepted under those
+# names. Same content, same decoding, only the file name differs.
+CONFIG_EXTS = (".ini", ".bak", ".sql", ".backup")
+
 # Search order matters when more than one copy exists. Everything outside the
 # deploy folder comes before the copy next to the app: the durable file must not
-# be shadowed by a stale one that a deploy will delete anyway. `www/db` is the
-# folder the hosting panel's File Manager can write to while the app can read it.
-CONFIG_PATHS = [
-    os.environ.get("MALAEB_DB_CONFIG", ""),
-    ACCOUNT + "/www/db/malaeb-db.ini",
-    ACCOUNT + "/db/malaeb-db.ini",
-    ACCOUNT + "/malaeb-db.ini",
-    ACCOUNT + "/www/malaeb-db.ini",
+# be shadowed by a stale one that a deploy will delete anyway.
+CONFIG_PATHS = (
+    [os.environ.get("MALAEB_DB_CONFIG", "")]
+    + [os.path.join(d, "malaeb-db" + ext) for d in DURABLE_DIRS for ext in CONFIG_EXTS]
     # Next to the app: right for local runs, wiped by a folder deploy on the host.
-    os.path.join(BASE, "malaeb-db.ini"),
-    os.path.expanduser("~/malaeb-db.ini"),
-]
+    + [os.path.join(BASE, "malaeb-db.ini"), os.path.expanduser("~/malaeb-db.ini")]
+)
 
 _cfg = None
 _cfg_path = ""
@@ -85,39 +90,66 @@ def _decode(raw):
 _status = []
 
 
+def _parse(path):
+    """Read one candidate and parse it as INI. Returns (configparser, byte count)."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    text = _decode(raw).replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+    cp = configparser.ConfigParser()
+    cp.read_string(text, source=path)
+    return cp, len(raw)
+
+
+def _usable(cp):
+    """True for a config the MySQL backend can actually use."""
+    if not cp.has_section("mysql"):
+        return False
+    sec = cp["mysql"]
+    return bool((sec.get("host") or "").strip()) and bool((sec.get("database") or "").strip())
+
+
 def config():
-    """Parsed INI file, or an empty config when there is none. Logs what it found, once."""
+    """Parsed INI file, or an empty config when there is none. Logs what it found, once.
+
+    Every candidate is read, not just the first one that parses, so a stray file in
+    a durable folder (a real .sql dump, say) cannot shadow the real config: the
+    first candidate with a usable [mysql] section wins. A config with only [app]
+    is still honoured when nothing has MySQL, which is how local runs work.
+    """
     global _cfg, _cfg_path
     if _cfg is not None:
         return _cfg
-    cp = configparser.ConfigParser()
+    del _status[:]
+    found = []
     for path in CONFIG_PATHS:
-        if not path:
-            continue
-        if not os.path.isfile(path):
-            _status.append("%s: not a file" % path)
+        if not path or not os.path.isfile(path):
             continue
         try:
-            with open(path, "rb") as fh:
-                raw = fh.read()
-            text = _decode(raw).replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
-            cp.read_string(text, source=path)
-            _cfg_path = path
-            _status.append("%s: read %d bytes, sections=%s" % (path, len(raw), ",".join(cp.sections()) or "none"))
-            break
+            cp, size = _parse(path)
         except Exception as exc:  # noqa: BLE001
             _status.append("%s: cannot parse (%s)" % (path, type(exc).__name__))
-            cp = configparser.ConfigParser()
-    _cfg = cp
-    sys.stderr.write("malaeb-db: config: %s; mysql section: %s\n" % ("; ".join(_status) or "no candidate paths", cp.has_section("mysql")))
+            continue
+        found.append((path, cp))
+        _status.append("%s: read %d bytes, sections=%s" % (path, size, ",".join(cp.sections()) or "none"))
+    chosen = next(((p, c) for p, c in found if _usable(c)), found[0] if found else None)
+    if chosen:
+        _cfg_path, _cfg = chosen
+    else:
+        _cfg = configparser.ConfigParser()
+    looked = len([p for p in CONFIG_PATHS if p])
+    sys.stderr.write("malaeb-db: config: %s; mysql section: %s; %d candidates\n" % (
+        "; ".join(_status) or "nothing at any of %d candidate paths" % looked,
+        _cfg.has_section("mysql"), looked))
+    if not found:
+        sys.stderr.write("malaeb-db: looked for: %s\n" % ", ".join(p for p in CONFIG_PATHS if p))
     # A second copy is a trap: it is silently ignored, and editing it looks like it
     # should work. Name the winner and the ignored copies on every boot.
-    _shadowed = [p for p in CONFIG_PATHS if p and p != _cfg_path and os.path.isfile(p)]
+    _shadowed = [p for p, _c in found if p != _cfg_path]
     if _shadowed:
         sys.stderr.write("malaeb-db: WARNING: using %s and ignoring %s\n" % (_cfg_path or "no file", ", ".join(_shadowed)))
     if _cfg_path and os.path.dirname(_cfg_path) == BASE:
         sys.stderr.write("malaeb-db: WARNING: %s is inside the deployed folder; a deploy deletes it. "
-                         "Move it to %s/www/db/malaeb-db.ini\n" % (_cfg_path, ACCOUNT))
+                         "Move it to %s/www/db/malaeb-db.bak\n" % (_cfg_path, ACCOUNT))
     return _cfg
 
 
